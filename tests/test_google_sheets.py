@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.google_drive import build_receipt_filename
-from app.google_sheets import append_payment_receipt, _extend_table_to_row
+from app.google_sheets import append_payment_receipt, _extend_table_to_row, read_payment_rows
 
 DRIVE_LINK = "https://drive.google.com/file/d/abc123/view"
 
@@ -177,3 +177,54 @@ async def test_append_payment_receipt_extends_table_with_appended_range():
     mock_extend.assert_called_once()
     # _extend_table_to_row(service, spreadsheet_id, updated_range)
     assert mock_extend.call_args[0][2] == "Pagamentos!A5:J5"
+
+
+def _cell(text=None, uri=None):
+    cell = {}
+    if text is not None:
+        cell["formattedValue"] = text
+    if uri:
+        cell["textFormatRuns"] = [{"format": {"link": {"uri": uri}}}]
+    return cell
+
+
+async def test_read_payment_rows_extracts_values_and_hyperlink():
+    uri = "https://drive.google.com/file/d/FILEID/view"
+    header = [_cell(h) for h in (
+        "Data do Pagamento", "Paciente", "Médico", "Data da Consulta", "Valor",
+        "Telefone", "Tipo", "Forma de Pagamento", "Comprovante", "Conferência Humana",
+    )]
+    row_a = [
+        _cell("01/07/2026 10:00"), _cell("Maria Silva"), _cell("Dr. Júlio"),
+        _cell("06/07/2026 09:00"), _cell("100,00"), _cell("5581999999999"),
+        _cell("Taxa"), _cell("PIX"), _cell("comp.jpg", uri),
+    ]
+    row_b = [
+        _cell("02/07/2026 10:00"), _cell("João Souza"), _cell("Dra. Bruna"),
+        _cell("07/07/2026 10:00"), _cell("100,00"), _cell("5581888888888"),
+        _cell("Taxa"), _cell("PIX"), _cell("sem link"),
+    ]
+    grid = {"sheets": [{"data": [{"rowData": [
+        {"values": header}, {"values": row_a}, {"values": row_b}, {},
+    ]}]}]}
+    service = MagicMock()
+    service.spreadsheets.return_value.get.return_value.execute.return_value = grid
+    with patch("app.google_sheets._credentials", MagicMock()), \
+         patch("app.google_sheets.build", MagicMock(return_value=service)):
+        rows = await read_payment_rows()
+    assert len(rows) == 3
+    assert [r["row"] for r in rows] == [2, 3, 4]
+    assert rows[0]["paciente"] == "Maria Silva"
+    assert rows[0]["medico"] == "Dr. Júlio"
+    assert rows[0]["data_consulta"] == "06/07/2026 09:00"
+    assert rows[0]["valor"] == "100,00"
+    assert rows[0]["telefone"] == "5581999999999"
+    assert rows[0]["comprovante_uri"] == uri
+    assert rows[1]["paciente"] == "João Souza"
+    assert rows[1]["comprovante_uri"] == ""
+    assert rows[2]["paciente"] == "" and rows[2]["comprovante_uri"] == ""
+
+
+async def test_read_payment_rows_without_sheet_id_returns_empty():
+    os.environ.pop("GOOGLE_SHEETS_PAYMENTS_ID", None)
+    assert await read_payment_rows() == []
