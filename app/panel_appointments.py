@@ -325,6 +325,15 @@ async def apply_edit(req: dict) -> dict:
             warnings.append("o horário antigo continua na agenda do médico anterior; apague à mão")
 
     appointment_id = fields.get("appointment_id", row["appointment_id"])
+    # Best-effort: a edição já está salva; Drive e planilha ainda têm a data antiga.
+    try:
+        from app.appointment_sync import sync_appointment_external
+        sync = await sync_appointment_external(
+            appointment_id, old_appointment_dt=req["start"].strftime("%d/%m/%Y %H:%M"))
+        warnings.extend(sync.get("warnings") or [])
+    except Exception:
+        _logger.exception("panel edit: sync externo falhou appt=%s", appointment_id)
+        warnings.append("a sincronização externa falhou; use o botão Ressincronizar")
     meta = {"origem": "painel", "atendente": req["agent"], "encaixe": bool(req.get("encaixe")),
             "initiated_by": req["initiated_by"]}
     await log_event("appointment_edited", req["phone"], {

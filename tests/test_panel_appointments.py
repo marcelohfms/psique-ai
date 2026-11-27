@@ -194,6 +194,8 @@ def cal_patches(update_row=None):
         "update_row": patch("app.panel_appointments._update_row", new_callable=AsyncMock, side_effect=update_row),
         "log_event": patch("app.panel_appointments.log_event", new_callable=AsyncMock),
         "notify": patch("app.panel_appointments._notify_clinic_async"),
+        "sync": patch("app.appointment_sync.sync_appointment_external", new_callable=AsyncMock,
+                      return_value={"appointment_id": "x", "fronts": {}, "warnings": []}),
     }
     return cal
 
@@ -897,3 +899,29 @@ async def test_apply_edit_adult_1h_not_minor_first():
     req = await build_edit()
     _, m = await run_apply(req)
     assert m["update_event"].call_args.kwargs["is_minor_first"] is False
+
+
+@pytest.mark.asyncio
+async def test_apply_edit_calls_sync_with_old_date():
+    req = await build_edit()
+    old_dt = req["start"].strftime("%d/%m/%Y %H:%M")
+    with ExitStack() as st:
+        m = {k: st.enter_context(p) for k, p in cal_patches().items()}
+        m["sync"].return_value = {"appointment_id": "evt1", "fronts": {}, "warnings": ["planilha: linha não achada"]}
+        st.enter_context(patch("app.panel_appointments._now", return_value=NOW))
+        out = await pa.apply_edit(req)
+    m["sync"].assert_awaited_once_with("evt1", old_appointment_dt=old_dt)
+    assert old_dt == "05/10/2026 09:00"
+    assert "planilha: linha não achada" in out["warnings"]
+
+
+@pytest.mark.asyncio
+async def test_apply_edit_sync_exception_does_not_break_edit():
+    req = await build_edit()
+    with ExitStack() as st:
+        m = {k: st.enter_context(p) for k, p in cal_patches().items()}
+        m["sync"].side_effect = RuntimeError("boom")
+        st.enter_context(patch("app.panel_appointments._now", return_value=NOW))
+        out = await pa.apply_edit(req)
+    assert out["appointment_id"] == "evt1"
+    assert any("Ressincronizar" in w for w in out["warnings"])
