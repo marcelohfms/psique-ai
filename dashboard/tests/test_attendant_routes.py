@@ -1702,3 +1702,42 @@ def test_route_syncs_even_if_log_event_fails(client, monkeypatch):
     r = _post_patient_name(client)
     assert r.status_code == 200
     assert posted == ["/admin/panel/appointments/sync"]
+
+
+def test_ressincronizar_button_calls_eva_sync(client, monkeypatch):
+    seen = []
+    async def fake_post(path, body, timeout=None):
+        seen.append((path, body))
+        return 200, {"ok": True, "warnings": []}
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = client.post("/api/atendente/consulta/a1/ressincronizar", params={"token": "test-token"},
+                    json={"phone": "5581", "agent": "Maria"})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True}
+    assert seen == [("/admin/panel/appointments/sync", {"appointment_id": "a1"})]
+
+
+def test_ressincronizar_eva_down_returns_warning(client, monkeypatch):
+    async def fake_post(path, body, timeout=None):
+        raise eva_client.EvaUnavailable("down")
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = client.post("/api/atendente/consulta/a1/ressincronizar", params={"token": "test-token"},
+                    json={"phone": "5581"})
+    assert r.status_code == 200
+    assert r.json()["ok"] is False
+    assert r.json()["sync_warning"]
+
+
+def test_ressincronizar_eva_warnings_surface(client, monkeypatch):
+    async def fake_post(path, body, timeout=None):
+        return 200, {"ok": True, "warnings": ["drive: falhou"]}
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = client.post("/api/atendente/consulta/a1/ressincronizar", params={"token": "test-token"},
+                    json={"phone": "5581"})
+    assert r.status_code == 200
+    assert r.json()["ok"] is False and r.json()["sync_warning"]
+
+
+def test_ressincronizar_requires_token(client):
+    r = client.post("/api/atendente/consulta/a1/ressincronizar", json={"phone": "5581"})
+    assert r.status_code == 401

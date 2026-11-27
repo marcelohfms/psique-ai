@@ -750,6 +750,9 @@ function apptCard(a) {
           <button type="button" class="ibtn" data-edit="${escapeHtml(a.appointment_id)}" aria-label="Alterar consulta das ${escapeHtml(a.start_local.slice(11, 16))}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>
           </button>
+          <button type="button" class="ibtn" data-resync="${escapeHtml(a.appointment_id)}" title="Ressincronizar agenda, Drive e planilha" aria-label="Ressincronizar consulta das ${escapeHtml(a.start_local.slice(11, 16))}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></svg>
+          </button>
           <button type="button" class="ibtn" data-cancel="${escapeHtml(a.appointment_id)}" aria-label="Cancelar consulta das ${escapeHtml(a.start_local.slice(11, 16))}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/></svg>
           </button>
@@ -791,6 +794,16 @@ function renderConsultas() {
   });
   document.querySelectorAll("[data-edit]").forEach((b) => {
     b.onclick = () => openApptEdit(CONSULTAS.appointments.find((x) => x.appointment_id === b.dataset.edit));
+  });
+  document.querySelectorAll("[data-resync]").forEach((b) => {
+    b.onclick = () => withBusy(b, async () => {
+      if (!confirm("Ressincronizar esta consulta com a agenda, o Drive e a planilha?")) return;
+      const r = await postJson(`/api/atendente/consulta/${encodeURIComponent(b.dataset.resync)}/ressincronizar`, { phone: PHONE, agent: AGENT });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) { flash(errText(body, "Não foi possível ressincronizar."), 4000, "warn"); return; }
+      if (body.sync_warning) { flash(body.sync_warning, 5000, "warn"); return; }
+      flash("Consulta ressincronizada ✓");
+    });
   });
   document.querySelectorAll("[data-cancel]").forEach((b) => {
     b.onclick = () => openCancelSheet(CONSULTAS.appointments.find((x) => x.appointment_id === b.dataset.cancel));

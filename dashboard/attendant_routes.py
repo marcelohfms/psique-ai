@@ -838,6 +838,36 @@ async def set_primeira(appointment_id: str, body: FirstBody, _: None = Depends(v
     return {"ok": True}
 
 
+class ResyncBody(BaseModel):
+    phone: str
+    agent: str = Field(default="", max_length=80)
+
+
+_RESYNC_WARNING = ("Não consegui atualizar a agenda, o Drive e a planilha. "
+                   "Tente de novo mais tarde.")
+
+
+@router.post("/consulta/{appointment_id}/ressincronizar")
+async def ressincronizar_consulta(appointment_id: str, body: ResyncBody,
+                                  _: None = Depends(verify_token)):
+    await _assert_appointment_scope(body.phone, appointment_id)
+    # Best-effort: a Eva fora do ar ou com falha parcial vira aviso, nunca 500.
+    try:
+        status_code, payload = await eva_client.post(
+            "/admin/panel/appointments/sync", {"appointment_id": appointment_id})
+    except Exception:
+        logger.exception("ressincronizar_consulta: sync na Eva falhou")
+        return {"ok": False, "sync_warning": _RESYNC_WARNING}
+    if status_code != 200 or (isinstance(payload, dict) and payload.get("warnings")):
+        return {"ok": False, "sync_warning": _RESYNC_WARNING}
+    try:
+        await attendant_db.log_event("attendant_resync_appointment", body.phone,
+                                     {"appointment_id": appointment_id, "agent": body.agent})
+    except Exception:
+        logger.exception("ressincronizar_consulta: log_event falhou")
+    return {"ok": True}
+
+
 _DRY_RUN_TIMEOUT = 20.0
 _BOOKING_TIMEOUT = 60.0
 
