@@ -1602,3 +1602,68 @@ def test_prazo_falha_no_log_nao_vira_500(client, monkeypatch):
                     json={"phone": "5581999998888", "data_limite": "2026-11-20"})
     assert r.status_code == 200
     assert r.json()["ok"] is True
+
+
+def _patch_patient_edit(monkeypatch, old_name):
+    calls = {"update": 0}
+    async def fake_update(pid, data):
+        calls["update"] += 1
+        return old_name
+    async def fake_log(*a, **k):
+        return None
+    monkeypatch.setattr(attendant_db, "update_patient", fake_update)
+    monkeypatch.setattr(attendant_db, "log_event", fake_log)
+    return calls
+
+
+def _post_patient_name(client):
+    return client.post("/api/atendente/paciente/p1",
+                       params={"token": "test-token"},
+                       json={"phone": "5581999998888@s.whatsapp.net",
+                             "data": {"name": "João Novo"}})
+
+
+def test_route_calls_eva_sync_after_name_change(client, monkeypatch):
+    _patch_patient_edit(monkeypatch, "João Antigo")
+    posted = []
+    async def fake_post(path, body, timeout=30.0):
+        posted.append((path, body))
+        return 200, {"ok": True, "warnings": []}
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = _post_patient_name(client)
+    assert r.status_code == 200
+    assert r.json() == {"ok": True}
+    assert posted == [("/admin/panel/appointments/sync",
+                       {"patient_id": "p1", "old_name": "João Antigo"})]
+
+
+def test_route_keeps_save_when_eva_unavailable(client, monkeypatch):
+    calls = _patch_patient_edit(monkeypatch, "João Antigo")
+    async def fake_post(path, body, timeout=30.0):
+        raise eva_client.EvaUnavailable("fora")
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = _post_patient_name(client)
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["sync_warning"]
+    assert calls["update"] == 1
+
+
+def test_route_warns_on_eva_non_200(client, monkeypatch):
+    _patch_patient_edit(monkeypatch, "João Antigo")
+    async def fake_post(path, body, timeout=30.0):
+        return 500, {}
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = _post_patient_name(client)
+    assert r.status_code == 200
+    assert r.json()["sync_warning"]
+
+
+def test_route_skips_eva_sync_when_name_unchanged(client, monkeypatch):
+    _patch_patient_edit(monkeypatch, None)
+    async def fake_post(*a, **k):
+        raise AssertionError("não deveria chamar a Eva")
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = _post_patient_name(client)
+    assert r.status_code == 200
+    assert r.json() == {"ok": True}

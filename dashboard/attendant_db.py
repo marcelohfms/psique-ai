@@ -665,14 +665,23 @@ async def update_contact(contact_id: str, data: dict) -> None:
     await client.from_("contacts").update(payload).eq("id", contact_id).execute()
 
 
-async def update_patient(patient_id: str, data: dict) -> None:
+async def update_patient(patient_id: str, data: dict) -> str | None:
+    """Atualiza a ficha. Devolve o nome ANTIGO quando o nome mudou (o chamador
+    usa para ressincronizar Calendar/Drive/planilha); senão None."""
     payload = _filter(data, _PATIENT_FIELDS)
     if not payload:
-        return
+        return None
     if payload.get("name") and not _is_operational_label(payload["name"]):
         payload["name"] = _format_person_name(payload["name"])
+    old_name = None
+    if "name" in payload:
+        current = await get_patient(patient_id)
+        stored = (current or {}).get("name")
+        if stored and stored != payload["name"]:
+            old_name = stored
     client = await get_client()
     await client.from_("patients").update(payload).eq("id", patient_id).execute()
+    return old_name
 
 
 _MARKER_FIELDS = {"is_self", "relationship"}

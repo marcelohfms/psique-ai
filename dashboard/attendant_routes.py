@@ -141,13 +141,30 @@ async def update_contato(contact_id: str, body: UpdateBody, _: None = Depends(ve
     return {"ok": True}
 
 
+_SYNC_WARNING = ("Nome salvo, mas não consegui atualizar a agenda, o Drive e a planilha. "
+                 "Use o botão Ressincronizar mais tarde.")
+
+
 @router.post("/paciente/{patient_id}")
 async def update_paciente(patient_id: str, body: UpdateBody, _: None = Depends(verify_token)):
     await _assert_patient_scope(body.phone, patient_id)
-    await attendant_db.update_patient(patient_id, body.data)
+    old_name = await attendant_db.update_patient(patient_id, body.data)
     await attendant_db.log_event("attendant_edit_patient", body.phone,
                                  {"patient_id": patient_id, "fields": list(body.data.keys())})
-    return {"ok": True}
+    if old_name is None:
+        return {"ok": True}
+    # O nome já está salvo. O sync externo (Calendar, Drive, planilha) é
+    # best-effort: Eva fora do ar vira aviso, nunca erro da requisição.
+    warning = None
+    try:
+        status, _payload = await eva_client.post(
+            "/admin/panel/appointments/sync",
+            {"patient_id": patient_id, "old_name": old_name})
+        if status != 200:
+            warning = _SYNC_WARNING
+    except (eva_client.EvaUnavailable, eva_client.EvaTimeout):
+        warning = _SYNC_WARNING
+    return {"ok": True, "sync_warning": warning} if warning else {"ok": True}
 
 
 @router.post("/paciente/{patient_id}/eva")
