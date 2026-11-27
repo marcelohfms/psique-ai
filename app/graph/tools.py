@@ -5001,10 +5001,12 @@ async def register_payment(
             f"{_rename_warning}{_sheets_warning}",
             subject=f"Comprovante recebido — {patient_name}",
         )
+        _appt_id = appt_result.data[0]["appointment_id"] if appt_result.data else None
         await log_event("payment_receipt_registered", phone, {
             "patient_name": patient_name, "amount": amount,
             "payment_type": "Consulta", "drive_link": drive_link,
             "appointment_dt": appointment_dt, **({"file_md5": _file_md5} if _file_md5 else {}),
+            **({"appointment_id": _appt_id} if _appt_id else {}),
         })
         return f"{confirmation_msg}\n\nConsulta QUITADA (cortesia). ✅ Nenhum valor adicional será cobrado."
 
@@ -5224,6 +5226,7 @@ async def register_payment(
         subject=f"Comprovante recebido — {patient_name}",
     )
 
+    _appt_id = appt_result.data[0]["appointment_id"] if appt_result.data else None
     await log_event("payment_receipt_registered", phone, {
         "patient_name": patient_name,
         "amount": amount,
@@ -5231,6 +5234,7 @@ async def register_payment(
         "drive_link": drive_link,
         "appointment_dt": appointment_dt,
         **({"file_md5": _file_md5} if _file_md5 else {}),
+        **({"appointment_id": _appt_id} if _appt_id else {}),
     })
 
     # ── Notify original patient number if third-party sender ──────────────────
