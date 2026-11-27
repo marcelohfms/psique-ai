@@ -903,7 +903,8 @@ async def test_apply_edit_adult_1h_not_minor_first():
 
 @pytest.mark.asyncio
 async def test_apply_edit_calls_sync_with_old_date():
-    req = await build_edit()
+    req = await build_edit({"start": "2026-10-07T14:30"})
+    assert req["new"]["start"] != req["start"]
     old_dt = req["start"].strftime("%d/%m/%Y %H:%M")
     with ExitStack() as st:
         m = {k: st.enter_context(p) for k, p in cal_patches().items()}
@@ -911,17 +912,20 @@ async def test_apply_edit_calls_sync_with_old_date():
         st.enter_context(patch("app.panel_appointments._now", return_value=NOW))
         out = await pa.apply_edit(req)
     m["sync"].assert_awaited_once_with("evt1", old_appointment_dt=old_dt)
-    assert old_dt == "05/10/2026 09:00"
+    assert old_dt == "05/10/2026 09:00" and "07/10/2026" not in old_dt
     assert "planilha: linha não achada" in out["warnings"]
 
 
 @pytest.mark.asyncio
-async def test_apply_edit_sync_exception_does_not_break_edit():
+async def test_apply_edit_sync_exception_does_not_break_edit_and_events_logged_first():
     req = await build_edit()
     with ExitStack() as st:
         m = {k: st.enter_context(p) for k, p in cal_patches().items()}
-        m["sync"].side_effect = RuntimeError("boom")
+        order = []
+        m["log_event"].side_effect = lambda name, *a, **k: order.append(name)
+        m["sync"].side_effect = lambda *a, **k: (order.append("sync"), (_ for _ in ()).throw(RuntimeError("boom")))[1]
         st.enter_context(patch("app.panel_appointments._now", return_value=NOW))
         out = await pa.apply_edit(req)
+    assert order == ["appointment_edited", "appointment_rescheduled", "sync"]
     assert out["appointment_id"] == "evt1"
     assert any("Ressincronizar" in w for w in out["warnings"])
