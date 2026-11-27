@@ -676,6 +676,32 @@ async def admin_panel_appointments_cancel(request: Request, x_admin_secret: str 
     return await _run_panel(panel_appointments.handle_cancel, request)
 
 
+@app.post("/admin/panel/appointments/sync")
+async def admin_panel_appointments_sync(request: Request, x_admin_secret: str | None = Header(default=None)):
+    """Ressincroniza Calendar, Drive e planilha de uma consulta (ou de um paciente).
+
+    Corpo: {"appointment_id": str} OU {"patient_id": str, "old_name": str}.
+    Ver app/appointment_sync.py."""
+    _check_admin_secret(x_admin_secret)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Corpo inválido: envie um JSON com appointment_id ou patient_id e old_name")
+    from app import appointment_sync
+    appointment_id = body.get("appointment_id")
+    patient_id = body.get("patient_id")
+    old_name = body.get("old_name")
+    if appointment_id:
+        result = await appointment_sync.sync_appointment_external(appointment_id)
+        return {"results": [result], "warnings": result.get("warnings", [])}
+    if patient_id and old_name:
+        results = await appointment_sync.sync_patient_external(patient_id, old_name=old_name)
+        return {"results": results, "warnings": [w for r in results for w in r.get("warnings", [])]}
+    raise HTTPException(status_code=400, detail="Informe appointment_id ou patient_id com old_name")
+
+
 # ── Core message processing ───────────────────────────────────────────────────
 
 def _is_transient_network_error(exc: BaseException) -> bool:
