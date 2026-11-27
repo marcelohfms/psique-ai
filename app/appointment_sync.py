@@ -5,14 +5,17 @@ médico ou a modalidade de uma consulta, estas funções regravam as três frent
 externas. Cada frente é isolada: se uma falha, vira aviso e as outras seguem.
 A rotina é idempotente: rodar de novo com tudo certo regrava os mesmos valores.
 """
+import asyncio
 import logging
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from googleapiclient.discovery import build
+
 from app.booking_texts import DOCTOR_LABELS
 from app.database import DOCTOR_IDS, get_supabase
-from app.google_calendar import update_event
+from app.google_calendar import _credentials
 from app.google_drive import _drive_file_id, build_receipt_filename, rename_file
 from app.google_sheets import read_payment_rows, update_payment_row
 from app.panel_appointments import _display
@@ -22,7 +25,7 @@ _logger = logging.getLogger(__name__)
 
 _TZ = ZoneInfo("America/Recife")
 _DOCTOR_BY_ID = {v: k for k, v in DOCTOR_IDS.items()}
-_COLS = "start_time, end_time, doctor_id, patient_id, modality, session_note, consultation_type, confirmed_at"
+_COLS = "status, start_time, end_time, doctor_id, patient_id, modality, session_note, consultation_type, confirmed_at"
 
 
 def _digits(phone: str | None) -> str:
@@ -48,27 +51,39 @@ async def _fetch_appointment_ids(patient_id: str) -> list[str]:
     return [r["appointment_id"] for r in (res.data or []) if r.get("appointment_id")]
 
 
-async def _sync_calendar(appointment_id: str, appt: dict, patient: dict, doctor_key: str,
-                         start: datetime, phone: str) -> None:
+def _patch_event_name(service, calendar_id: str, event_id: str, new_name: str) -> str:
+    """Troca só o nome do paciente no evento (summary e description). Devolve
+    "ok", "noop" (nome já certo) ou "noparse" (descrição sem linha Paciente:)."""
+    event = service.events().get(calendarId=calendar_id, eventId=event_id).execute()
+    description = event.get("description") or ""
+    m = re.search(r"^Paciente: (.+)$", description, re.M)
+    if not m:
+        return "noparse"
+    current = m.group(1).strip()
+    if current == new_name:
+        return "noop"
+    summary = (event.get("summary") or "").replace(current, new_name)
+    description = description.replace(current, new_name)
+    service.events().patch(calendarId=calendar_id, eventId=event_id,
+                           body={"summary": summary, "description": description}).execute()
+    return "ok"
+
+
+async def _sync_calendar(appointment_id: str, doctor_key: str, new_name: str) -> str:
     from app.graph.tools import _get_doctor_calendar_id
 
     calendar_id = await _get_doctor_calendar_id(doctor_key)
     if not calendar_id:
         raise RuntimeError("calendário do médico não encontrado")
-    minutes = int((_local(appt["end_time"]) - start).total_seconds() // 60)
-    await update_event(
-        calendar_id=calendar_id, event_id=appointment_id, new_start=start,
-        slot_minutes=minutes, patient_name=_display(patient),
-        doctor_name=DOCTOR_LABELS[doctor_key], modality=appt.get("modality") or "",
-        patient_email=patient.get("email") or "", patient_number=phone,
-        session_note=appt.get("session_note") or "",
-        is_minor_first=appt.get("consultation_type") == "primeira_consulta" and minutes == 120,
-        confirmed=bool(appt.get("confirmed_at")),
-    )
+    service = build("calendar", "v3", credentials=_credentials())
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _patch_event_name, service, calendar_id,
+                                      appointment_id, new_name)
 
 
 async def sync_appointment_external(
     appointment_id: str, *, old_name: str | None = None, old_appointment_dt: str | None = None,
+    rows: list[dict] | None = None,
 ) -> dict:
     fronts = {"calendar": "skip", "drive": "skip", "sheet": "skip"}
     warnings: list[str] = []
@@ -97,12 +112,14 @@ async def sync_appointment_external(
     label = DOCTOR_LABELS[doctor_key]
     name = _display(patient)
 
-    # Calendar
-    if appointment_id:
+    # Calendar: só o nome do paciente muda; número, notas e horário ficam como estão.
+    if appointment_id and appt.get("status") != "canceled":
         try:
-            await _sync_calendar(appointment_id, appt, patient, doctor_key, start,
-                                 phones[0] if phones else "")
-            fronts["calendar"] = "ok"
+            outcome = await _sync_calendar(appointment_id, doctor_key, name)
+            if outcome == "noparse":
+                warnings.append("evento do Calendar sem linha 'Paciente:'; não foi alterado")
+            else:
+                fronts["calendar"] = "ok"
         except Exception as exc:
             _logger.exception("sync externo: Calendar falhou appt=%s", appointment_id)
             fronts["calendar"] = "fail"
@@ -112,7 +129,8 @@ async def sync_appointment_external(
     match_date = (old_appointment_dt or new_prefix).split(" ")[0]
     linked_digits = {_digits(p) for p in phones if _digits(p)}
     try:
-        rows = await read_payment_rows()
+        if rows is None:
+            rows = await read_payment_rows()
     except Exception as exc:
         _logger.exception("sync externo: leitura da planilha falhou appt=%s", appointment_id)
         fronts["sheet"] = "fail"
@@ -146,6 +164,9 @@ async def sync_appointment_external(
             _logger.exception("sync externo: linha %s da planilha falhou", row["row"])
             sheet_fail += 1
             warnings.append(f"linha {row['row']} da planilha não atualizada: {exc}")
+            if "comprovante" in kwargs:
+                warnings.append(f"linha {row['row']}: o arquivo no Drive ficou com o nome novo "
+                                "e a linha da planilha com o antigo")
 
     if sheet_fail:
         fronts["sheet"] = "fail"
@@ -159,8 +180,17 @@ async def sync_appointment_external(
 
 
 async def sync_patient_external(patient_id: str, *, old_name: str) -> list[dict]:
-    """Roda o sync em todas as consultas do paciente (qualquer status: o financeiro persiste)."""
-    results = []
-    for appointment_id in await _fetch_appointment_ids(patient_id):
-        results.append(await sync_appointment_external(appointment_id, old_name=old_name))
-    return results
+    """Roda o sync em todas as consultas do paciente (qualquer status: o financeiro persiste).
+    A planilha é lida uma vez e repassada a cada consulta."""
+    try:
+        ids = await _fetch_appointment_ids(patient_id)
+    except Exception:
+        _logger.exception("sync externo: lista de consultas falhou patient=%s", patient_id)
+        return []
+    if not ids:
+        return []
+    try:
+        rows = await read_payment_rows()
+    except Exception:
+        rows = None  # cada consulta tenta de novo e registra a falha da planilha
+    return [await sync_appointment_external(i, old_name=old_name, rows=rows) for i in ids]
