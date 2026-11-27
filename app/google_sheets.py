@@ -362,6 +362,56 @@ async def read_payment_rows() -> list[dict]:
     return out
 
 
+async def update_payment_row(
+    row: int,
+    *,
+    paciente: str | None = None,
+    medico: str | None = None,
+    data_consulta: str | None = None,
+    comprovante: tuple[str, str] | None = None,
+) -> None:
+    """Corrige células de uma linha existente da aba Pagamentos (row é 1-based).
+
+    Só escreve os campos não-None: B (Paciente), C (Médico), D (Data da Consulta)
+    via values().update, e I (Comprovante) via _set_hyperlink_cell, que preserva
+    o hyperlink. A coluna I nunca é escrita por values().update.
+    """
+    spreadsheet_id = os.environ.get("GOOGLE_SHEETS_PAYMENTS_ID")
+    if not spreadsheet_id:
+        logger.error("GOOGLE_SHEETS_PAYMENTS_ID not set — cannot update payments sheet")
+        return
+
+    cells = [
+        (f"Pagamentos!B{row}", paciente),
+        (f"Pagamentos!C{row}", medico),
+        (f"Pagamentos!D{row}", data_consulta),
+    ]
+    cells = [(rng, val) for rng, val in cells if val is not None]
+    if not cells and comprovante is None:
+        return
+
+    service = build("sheets", "v4", credentials=_credentials())
+    loop = asyncio.get_running_loop()
+
+    def _write_cell(rng: str, value: str) -> None:
+        service.spreadsheets().values().update(
+            spreadsheetId=spreadsheet_id,
+            range=rng,
+            valueInputOption="USER_ENTERED",
+            body={"values": [[value]]},
+        ).execute()
+
+    for rng, val in cells:
+        await loop.run_in_executor(None, _write_cell, rng, val)
+
+    if comprovante is not None:
+        drive_link, filename = comprovante
+        await loop.run_in_executor(
+            None, _set_hyperlink_cell, service, spreadsheet_id,
+            f"Pagamentos!I{row}:I{row}", drive_link, filename,
+        )
+
+
 async def append_refund_request(
     patient_name: str,
     phone: str,
