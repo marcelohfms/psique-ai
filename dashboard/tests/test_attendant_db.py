@@ -903,8 +903,6 @@ def test_age_on():
     assert attendant_db.age_on("", date(2026, 1, 1)) is None
 
 
-
-
 async def test_update_patient_returns_old_name_when_changed(patched_client):
     patched_client.store["patients"] = [{"id": "p1", "name": "Joao Antigo"}]
     old = await attendant_db.update_patient("p1", {"name": "joão novo"})
@@ -920,3 +918,14 @@ async def test_update_patient_returns_none_when_name_unchanged(patched_client):
 async def test_update_patient_returns_none_without_name_in_payload(patched_client):
     patched_client.store["patients"] = [{"id": "p1", "name": "Ana", "social_name": None}]
     assert await attendant_db.update_patient("p1", {"social_name": "Nana"}) is None
+
+
+async def test_update_patient_returns_none_when_no_stored_name(patched_client):
+    # Ficha sem nome gravado: não há nome antigo para propagar.
+    patched_client.store["patients"] = [{"id": "p1", "name": None}]
+    assert await attendant_db.update_patient("p1", {"name": "Ana"}) is None
+
+
+async def test_update_patient_returns_none_when_new_name_blank(patched_client):
+    patched_client.store["patients"] = [{"id": "p1", "name": "Ana"}]
+    assert await attendant_db.update_patient("p1", {"name": "   "}) is None

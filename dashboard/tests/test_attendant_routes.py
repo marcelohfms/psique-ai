@@ -1667,3 +1667,38 @@ def test_route_skips_eva_sync_when_name_unchanged(client, monkeypatch):
     r = _post_patient_name(client)
     assert r.status_code == 200
     assert r.json() == {"ok": True}
+
+
+def test_route_warns_when_eva_returns_warnings(client, monkeypatch):
+    _patch_patient_edit(monkeypatch, "João Antigo")
+    async def fake_post(path, body, timeout=30.0):
+        return 200, {"ok": True, "warnings": ["comprovante não renomeado"]}
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = _post_patient_name(client)
+    assert r.status_code == 200
+    assert r.json()["sync_warning"]
+
+
+def test_route_keeps_save_on_unexpected_sync_error(client, monkeypatch):
+    _patch_patient_edit(monkeypatch, "João Antigo")
+    async def fake_post(path, body, timeout=30.0):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = _post_patient_name(client)
+    assert r.status_code == 200
+    assert r.json()["sync_warning"]
+
+
+def test_route_syncs_even_if_log_event_fails(client, monkeypatch):
+    _patch_patient_edit(monkeypatch, "João Antigo")
+    async def bad_log(*a, **k):
+        raise RuntimeError("log fora")
+    monkeypatch.setattr(attendant_db, "log_event", bad_log)
+    posted = []
+    async def fake_post(path, body, timeout=30.0):
+        posted.append(path)
+        return 200, {"ok": True, "warnings": []}
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    r = _post_patient_name(client)
+    assert r.status_code == 200
+    assert posted == ["/admin/panel/appointments/sync"]

@@ -677,7 +677,9 @@ async def update_patient(patient_id: str, data: dict) -> str | None:
     if "name" in payload:
         current = await get_patient(patient_id)
         stored = (current or {}).get("name")
-        if stored and stored != payload["name"]:
+        # Sem nome antigo gravado, ou nome novo em branco: nada a propagar
+        # (um nome vazio apagaria o nome no Calendar e na planilha).
+        if stored and payload["name"].strip() and stored != payload["name"]:
             old_name = stored
     client = await get_client()
     await client.from_("patients").update(payload).eq("id", patient_id).execute()

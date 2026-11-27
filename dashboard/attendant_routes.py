@@ -149,20 +149,26 @@ _SYNC_WARNING = ("Nome salvo, mas não consegui atualizar a agenda, o Drive e a 
 async def update_paciente(patient_id: str, body: UpdateBody, _: None = Depends(verify_token)):
     await _assert_patient_scope(body.phone, patient_id)
     old_name = await attendant_db.update_patient(patient_id, body.data)
-    await attendant_db.log_event("attendant_edit_patient", body.phone,
-                                 {"patient_id": patient_id, "fields": list(body.data.keys())})
+    try:
+        await attendant_db.log_event("attendant_edit_patient", body.phone,
+                                     {"patient_id": patient_id, "fields": list(body.data.keys())})
+    except Exception:
+        logger.exception("update_paciente: log_event falhou (nome já salvo)")
     if old_name is None:
         return {"ok": True}
     # O nome já está salvo. O sync externo (Calendar, Drive, planilha) é
-    # best-effort: Eva fora do ar vira aviso, nunca erro da requisição.
+    # best-effort: qualquer falha vira aviso, nunca erro da requisição.
     warning = None
     try:
-        status, _payload = await eva_client.post(
+        status, payload = await eva_client.post(
             "/admin/panel/appointments/sync",
             {"patient_id": patient_id, "old_name": old_name})
         if status != 200:
             warning = _SYNC_WARNING
-    except (eva_client.EvaUnavailable, eva_client.EvaTimeout):
+        elif isinstance(payload, dict) and payload.get("warnings"):
+            warning = _SYNC_WARNING
+    except Exception:
+        logger.exception("update_paciente: sync na Eva falhou (nome já salvo)")
         warning = _SYNC_WARNING
     return {"ok": True, "sync_warning": warning} if warning else {"ok": True}
 
