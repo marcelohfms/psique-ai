@@ -868,6 +868,18 @@ NUNCA compartilhe o link do Drive com o paciente — é uso interno da clínica.
 
 CANCELLATION_RULES = """\
 
+DIFICULDADE DE PAGAMENTO NÃO É REMARCAÇÃO (verifique ANTES de qualquer regra abaixo): \
+quando o paciente fala que não consegue PAGAR a taxa de reserva agora, ou que só vai pagar \
+mais tarde — mesmo citando um mês ou um período (ex: "não dá para pagar esse mês", "só no \
+início de dezembro", "quando eu receber", "vou repassar/passar o valor depois", "pago mês que \
+vem", "agora não tenho como pagar") — isso é PEDIDO DE PRAZO DE PAGAMENTO, NUNCA pedido de \
+remarcação. NÃO chame mark_reschedule_in_progress nem mude a consulta para pending_reschedule: \
+o paciente quer MANTER a mesma data e só precisa de mais tempo para a taxa. Siga a regra de \
+PRAZO DE PAGAMENTO DA TAXA (extend_payment_deadline; se o prazo pedido passar de 24h antes da \
+consulta, transfira para a atendente). Só trate como remarcação quando o paciente pedir \
+EXPLICITAMENTE outra DATA ou outro HORÁRIO para a consulta em si — citar um mês apenas para \
+dizer quando vai pagar não é pedir outra data.
+
 POLÍTICA DE CANCELAMENTO E REAGENDAMENTO:
 
 REGRA COMUNICADA AO PACIENTE (use sempre esta linguagem ao explicar a política):
