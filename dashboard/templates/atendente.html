@@ -1407,7 +1407,7 @@ const chk = (id) => document.getElementById(id).checked;
 const numOrNull = (id) => { const v = val(id); return v === "" ? null : parseInt(v, 10); };
 
 async function savePatient(pid) {
-  const ok = await post(`/api/atendente/paciente/${pid}`, { data: {
+  const r = await postJson(`/api/atendente/paciente/${pid}`, { phone: PHONE, agent: AGENT, data: {
     name: val("p_name"), social_name: val("p_social_name"), birth_date: val("p_birth"), patient_cpf: val("p_cpf"),
     email: val("p_email"), doctor_id: val("p_doctor") || null,
     is_returning_patient: chk("p_returning"),
@@ -1415,7 +1415,10 @@ async function savePatient(pid) {
     age_exception: chk("p_age_exc"), custom_price: numOrNull("p_price"),
     booking_fee_waived: chk("p_fee_waived"),
   }});
-  if (ok) flash("Paciente salvo ✓");
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) { alert("Erro ao salvar."); return; }
+  if (body.sync_warning) { flash(body.sync_warning, 5000, "warn"); return; }
+  flash("Paciente salvo ✓");
 }
 async function saveFinanceiro(pid) {
   const ok = await post(`/api/atendente/paciente/${pid}`, { data: {

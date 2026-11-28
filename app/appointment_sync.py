@@ -62,8 +62,13 @@ def _patch_event_name(service, calendar_id: str, event_id: str, new_name: str) -
     current = m.group(1).strip()
     if current == new_name:
         return "noop"
-    summary = (event.get("summary") or "").replace(current, new_name)
-    description = description.replace(current, new_name)
+    # Troca só as ocorrências do nome do paciente: a linha "Paciente:" e o trecho
+    # "Consulta — <nome> [Modalidade]". Médico, número e notas ficam intactos.
+    description = re.sub(r"^Paciente: .+$", lambda _m: f"Paciente: {new_name}",
+                         description, count=1, flags=re.M)
+    summary = re.sub(r"(Consulta — ).+?( \[(?:Online|Presencial)\])",
+                     lambda mm: mm.group(1) + new_name + mm.group(2),
+                     event.get("summary") or "", count=1)
     service.events().patch(calendarId=calendar_id, eventId=event_id,
                            body={"summary": summary, "description": description}).execute()
     return "ok"

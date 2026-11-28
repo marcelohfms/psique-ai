@@ -192,3 +192,21 @@ async def test_rename_ok_but_sheet_update_fails_warns(m):
     r = await sync.sync_appointment_external("EV1", old_name="Thassia Canto Raposo")
     assert r["fronts"]["sheet"] == "fail"
     assert any("nome novo" in w for w in r["warnings"])
+
+
+def test_patch_event_name_nome_curto_nao_toca_medico_numero_nem_nota():
+    event = {
+        "summary": "✅ Consulta — Bruna [Presencial] (retorno)",
+        "description": ("Paciente: Bruna\nMédico: Dra. Bruna\nModalidade: Presencial\n"
+                        "Número: 5581777770000\n\nLigar pra Bruna antes da consulta"),
+    }
+    service = MagicMock()
+    service.events.return_value.get.return_value.execute.return_value = event
+    out = sync._patch_event_name(service, "cal1", "EV1", "Ana Luiza")
+    assert out == "ok"
+    body = service.events.return_value.patch.call_args.kwargs["body"]
+    assert body["summary"] == "✅ Consulta — Ana Luiza [Presencial] (retorno)"
+    assert body["description"] == event["description"].replace("Paciente: Bruna", "Paciente: Ana Luiza")
+    assert "Médico: Dra. Bruna" in body["description"]
+    assert "Número: 5581777770000" in body["description"]
+    assert "Ligar pra Bruna antes da consulta" in body["description"]
