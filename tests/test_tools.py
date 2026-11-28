@@ -8569,6 +8569,80 @@ async def test_extend_payment_deadline_refused_when_appointment_within_24h():
     mock_log.assert_not_awaited()
 
 
+async def test_extend_payment_deadline_managed_patient_found_by_patient_id():
+    """Caso responsável agendando para outra pessoa (ex.: mãe + filho menor): a
+    consulta do fluxo novo tem user_id=None e patient_id preenchido, e o contato
+    (responsável) não tem patient_id próprio. A busca precisa achar a consulta por
+    patient_id — nunca montar a query com patient_id vazio, que estoura o Postgres
+    (invalid input syntax for type uuid: "") e vira o "erro interno" que a Eva
+    relatou (caso real 27/11/2026)."""
+    from app.graph.tools import extend_payment_deadline
+    from postgrest.exceptions import APIError
+
+    future_start = (datetime.now(TZ) + timedelta(days=12)).isoformat()
+    appt = {"appointment_id": "evt-managed", "start_time": future_start}
+
+    class _FilterAwareTable:
+        def __init__(self):
+            self._filters = {}
+            self._pending_update = None
+            self.update_calls = []
+        def select(self, *_a, **_k):
+            return self
+        def is_(self, col, val):
+            self._filters[col] = None if val == "null" else val
+            return self
+        def eq(self, col, val):
+            # Espelha o Postgres: uuid vazio/None é rejeitado.
+            if col == "patient_id" and (val is None or val == ""):
+                raise APIError({"message": 'invalid input syntax for type uuid: ""',
+                                "code": "22P02"})
+            self._filters[col] = val
+            return self
+        def gte(self, *_a, **_k):
+            return self
+        def order(self, *_a, **_k):
+            return self
+        def limit(self, *_a, **_k):
+            return self
+        def update(self, payload):
+            self._pending_update = payload
+            self.update_calls.append(payload)
+            return self
+        async def execute(self):
+            if self._pending_update is not None:
+                self._pending_update = None
+                self._filters = {}
+                return MagicMock(data=[])
+            # Só acha a consulta quando filtrada pelo patient_id do paciente gerenciado.
+            match = (self._filters.get("patient_id") == "patient-1"
+                     and self._filters.get("status") == "scheduled")
+            self._filters = {}
+            return MagicMock(data=[appt] if match else [])
+
+    table = _FilterAwareTable()
+    client = MagicMock()
+    client.from_.return_value = table
+
+    # get_users_by_phone devolve um dict por paciente vinculado (id = patient_id).
+    # get_user_by_phone devolve o CONTATO responsável, sem patient_id próprio.
+    with patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
+         patch("app.database.get_users_by_phone", new_callable=AsyncMock,
+               return_value=[{"id": "patient-1"}]), \
+         patch("app.database.get_user_by_phone", new_callable=AsyncMock,
+               return_value={"id": "contact-1", "patient_id": None}), \
+         patch("app.graph.tools.log_event", new_callable=AsyncMock):
+        result = await extend_payment_deadline.coroutine(
+            deadline_iso=(datetime.now(TZ) + timedelta(days=5)).replace(microsecond=0).isoformat(),
+            state=_make_state(),
+            config=CONFIG,
+        )
+
+    assert "Prazo de pagamento estendido" in result
+    assert table.update_calls, "deveria ter gravado o novo prazo"
+    assert table.update_calls[0]["payment_reminder_sent_at"] is None
+
+
 async def test_register_payment_link_without_attendant_note_is_blocked():
     """Caso Marília (5581991912704, 08/10/2026): a atendente mandou o link de R$ 650,
     a mãe disse "Pagamento efetuado, obrigada!" e a Eva deu baixa com is_link=True

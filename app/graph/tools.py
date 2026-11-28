@@ -5730,35 +5730,31 @@ async def extend_payment_deadline(
     phone = config["configurable"]["phone"]
     client = await get_supabase()
 
-    # Find the scheduled appointment without booking fee
+    # Find the scheduled appointment without booking fee.
+    # Buscamos por patient_id: get_users_by_phone devolve um dict por paciente
+    # vinculado a este número, com id = patient_id. As consultas do fluxo novo
+    # (paciente gerenciado) têm user_id=None, então filtrar por user_id nunca
+    # achava nada; e o antigo fallback usava o patient_id do contato responsável,
+    # que é None quando ele não é paciente — montando a query com uuid vazio e
+    # estourando o Postgres ("invalid input syntax for type uuid"). Isso virava o
+    # "erro interno" para qualquer responsável agendando para outra pessoa.
     from app.database import get_users_by_phone
     users = await get_users_by_phone(phone)
     if not users:
         return "Não encontrei cadastro para este número."
 
-    user_ids = [u["id"] for u in users]
+    patient_ids = [u["id"] for u in users if u.get("id")]
     from datetime import timezone as _tz
     now_iso = datetime.now(_tz.utc).isoformat()
 
     appt = None
-    for uid in user_ids:
+    for pid in patient_ids:
         result = await client.from_("appointments").select(
             "appointment_id, start_time"
-        ).eq("user_id", uid).eq("status", "scheduled").is_("booking_fee_paid_at", "null").eq("booking_fee_waived", False).gte("start_time", now_iso).order("start_time").limit(1).execute()
+        ).eq("patient_id", pid).eq("status", "scheduled").is_("booking_fee_paid_at", "null").eq("booking_fee_waived", False).gte("start_time", now_iso).order("start_time").limit(1).execute()
         if result.data:
             appt = result.data[0]
             break
-
-    # Also check patient_id path
-    if not appt:
-        from app.database import get_user_by_phone
-        user = await get_user_by_phone(phone)
-        if user:
-            patient_result = await client.from_("appointments").select(
-                "appointment_id, start_time"
-            ).eq("patient_id", user.get("patient_id", "")).eq("status", "scheduled").is_("booking_fee_paid_at", "null").eq("booking_fee_waived", False).gte("start_time", now_iso).order("start_time").limit(1).execute()
-            if patient_result.data:
-                appt = patient_result.data[0]
 
     if not appt:
         return "Não encontrei consulta agendada com taxa de reserva pendente para este paciente."
