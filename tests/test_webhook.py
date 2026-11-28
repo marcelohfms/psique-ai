@@ -2626,3 +2626,61 @@ async def test_process_attachments_download_ok_describe_none_not_failed():
         mock_client.get = AsyncMock(return_value=mock_resp)
         result = await _process_chatwoot_attachments(attachments, phone="5511999999999@s.whatsapp.net")
     assert result == (None, False)
+
+
+# ── Endpoint interno de sync de consulta (Calendar, Drive, planilha) ──────────
+
+def test_sync_endpoint_requires_admin_secret(http_client, monkeypatch):
+    _set_secret(monkeypatch)
+    with patch("app.appointment_sync.sync_appointment_external", new_callable=AsyncMock) as mock_s:
+        r = http_client.post("/admin/panel/appointments/sync", json={"appointment_id": "a1"},
+                             headers={"X-Admin-Secret": "errado"})
+        r2 = http_client.post("/admin/panel/appointments/sync", json={"appointment_id": "a1"})
+    assert r.status_code == 403
+    assert r2.status_code in (401, 403)
+    mock_s.assert_not_called()
+
+
+def test_sync_endpoint_by_appointment_id(http_client, monkeypatch):
+    _set_secret(monkeypatch)
+    res = {"appointment_id": "a1", "fronts": {"calendar": "ok"}, "warnings": ["w1"]}
+    with patch("app.appointment_sync.sync_appointment_external", new_callable=AsyncMock,
+               return_value=res) as mock_s:
+        r = http_client.post("/admin/panel/appointments/sync", json={"appointment_id": "a1"},
+                             headers={"X-Admin-Secret": "s3cr3t"})
+    assert r.status_code == 200
+    assert r.json() == {"results": [res], "warnings": ["w1"]}
+    mock_s.assert_awaited_once_with("a1")
+
+
+def test_sync_endpoint_by_patient_id(http_client, monkeypatch):
+    _set_secret(monkeypatch)
+    results = [
+        {"appointment_id": "a1", "fronts": {}, "warnings": ["w1"]},
+        {"appointment_id": "a2", "fronts": {}, "warnings": ["w2", "w3"]},
+        {"appointment_id": "a3", "fronts": {}},
+    ]
+    with patch("app.appointment_sync.sync_patient_external", new_callable=AsyncMock,
+               return_value=results) as mock_s:
+        r = http_client.post("/admin/panel/appointments/sync",
+                             json={"patient_id": "p1", "old_name": "Nome Velho"},
+                             headers={"X-Admin-Secret": "s3cr3t"})
+    assert r.status_code == 200
+    assert r.json() == {"results": results, "warnings": ["w1", "w2", "w3"]}
+    mock_s.assert_awaited_once_with("p1", old_name="Nome Velho")
+
+
+@pytest.mark.parametrize("body", [{}, {"patient_id": "p1"}, {"old_name": "x"}, [1, 2]])
+def test_sync_endpoint_bad_body(http_client, monkeypatch, body):
+    _set_secret(monkeypatch)
+    r = http_client.post("/admin/panel/appointments/sync", json=body,
+                         headers={"X-Admin-Secret": "s3cr3t"})
+    assert r.status_code == 400
+    assert "appointment_id" in r.json()["detail"]
+
+
+def test_sync_endpoint_invalid_json_400(http_client, monkeypatch):
+    _set_secret(monkeypatch)
+    r = http_client.post("/admin/panel/appointments/sync", content=b"nao-json",
+                         headers={"X-Admin-Secret": "s3cr3t", "Content-Type": "application/json"})
+    assert r.status_code == 400

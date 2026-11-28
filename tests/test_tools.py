@@ -6091,6 +6091,50 @@ async def test_register_payment_terceiro_confirma_para_quem_agendou():
     assert mock_send.await_args.args[0] == "5581991749847@s.whatsapp.net"
 
 
+async def test_register_payment_stamps_appointment_id_in_event():
+    """O evento payment_receipt_registered da Eva carrega o appointment_id da
+    consulta ancorada, como o painel já faz."""
+    from app.graph.tools import register_payment
+    appt = {
+        "appointment_id": "apt-stamp-1",
+        "start_time": "2026-12-01T12:00:00+00:00",
+        "end_time": "2026-12-01T13:00:00+00:00",
+        "doctor_id": "d5baa58b-a788-4f40-b8c0-512c189150be",
+        "paid_at": None,
+        "booking_fee_paid_at": None,
+        "status": "scheduled",
+        "consultation_type": "retorno",
+        "booking_fee_waived": False,
+        "is_courtesy": False,
+        "contact_id": "c-daniella",
+    }
+    client = _make_override_client_with_booker(
+        [{"id": "bento-id", "name": "Bento Libonati", "doctor_id": "d5baa58b-a788-4f40-b8c0-512c189150be"}],
+        appt,
+    )
+    with patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
+         patch("app.patients.get_contact_by_phone", new_callable=AsyncMock, return_value={"id": "sender-contact"}), \
+         patch("app.patients.get_patients_by_contact", new_callable=AsyncMock, return_value=[{"id": "bento-id"}]), \
+         patch("app.patients.get_contacts_for_patient", new_callable=AsyncMock, return_value=[{"phone": "5581990000001"}]), \
+         patch("app.patients.get_contact_by_id", new_callable=AsyncMock, return_value={"phone": "5581991749847", "name": "Daniella"}), \
+         patch("app.graph.tools.log_event", new_callable=AsyncMock) as mock_log, \
+         patch("app.google_sheets.append_payment_receipt", new_callable=AsyncMock), \
+         patch("app.google_drive.rename_file", new_callable=AsyncMock, return_value=""), \
+         patch("app.graph.tools._notify_clinic", new_callable=AsyncMock), \
+         patch("app.graph.tools.send_text", new_callable=AsyncMock):
+        await register_payment.coroutine(
+            amount="100,00",
+            drive_link="https://drive.google.com/file/d/abc/view",
+            patient_name_override="Bento Libonati",
+            state=_make_state(),
+            config=CONFIG,
+        )
+
+    receipt_calls = [c for c in mock_log.await_args_list if c.args[0] == "payment_receipt_registered"]
+    assert len(receipt_calls) == 1
+    assert receipt_calls[0].args[2]["appointment_id"] == "apt-stamp-1"
+
+
 def _make_supabase_client_for_override(candidates: list[dict]):
     """Supabase client for patient_name_override tests: call 1 is the `patients`
     ilike search (returns `candidates`), call 2 is the scheduled-appointment lookup

@@ -141,13 +141,36 @@ async def update_contato(contact_id: str, body: UpdateBody, _: None = Depends(ve
     return {"ok": True}
 
 
+_SYNC_WARNING = ("Nome salvo, mas não consegui atualizar a agenda, o Drive e a planilha. "
+                 "Use o botão Ressincronizar mais tarde.")
+
+
 @router.post("/paciente/{patient_id}")
 async def update_paciente(patient_id: str, body: UpdateBody, _: None = Depends(verify_token)):
     await _assert_patient_scope(body.phone, patient_id)
-    await attendant_db.update_patient(patient_id, body.data)
-    await attendant_db.log_event("attendant_edit_patient", body.phone,
-                                 {"patient_id": patient_id, "fields": list(body.data.keys())})
-    return {"ok": True}
+    old_name = await attendant_db.update_patient(patient_id, body.data)
+    try:
+        await attendant_db.log_event("attendant_edit_patient", body.phone,
+                                     {"patient_id": patient_id, "fields": list(body.data.keys())})
+    except Exception:
+        logger.exception("update_paciente: log_event falhou (nome já salvo)")
+    if old_name is None:
+        return {"ok": True}
+    # O nome já está salvo. O sync externo (Calendar, Drive, planilha) é
+    # best-effort: qualquer falha vira aviso, nunca erro da requisição.
+    warning = None
+    try:
+        status, payload = await eva_client.post(
+            "/admin/panel/appointments/sync",
+            {"patient_id": patient_id, "old_name": old_name})
+        if status != 200:
+            warning = _SYNC_WARNING
+        elif isinstance(payload, dict) and payload.get("warnings"):
+            warning = _SYNC_WARNING
+    except Exception:
+        logger.exception("update_paciente: sync na Eva falhou (nome já salvo)")
+        warning = _SYNC_WARNING
+    return {"ok": True, "sync_warning": warning} if warning else {"ok": True}
 
 
 @router.post("/paciente/{patient_id}/eva")
@@ -812,6 +835,36 @@ async def set_primeira(appointment_id: str, body: FirstBody, _: None = Depends(v
     await attendant_db.set_first_consultation(appointment_id, body.first)
     await attendant_db.log_event("attendant_first_consultation", body.phone,
                                  {"appointment_id": appointment_id, "first": body.first, "agent": body.agent})
+    return {"ok": True}
+
+
+class ResyncBody(BaseModel):
+    phone: str
+    agent: str = Field(default="", max_length=80)
+
+
+_RESYNC_WARNING = ("Não consegui atualizar a agenda, o Drive e a planilha. "
+                   "Tente de novo mais tarde.")
+
+
+@router.post("/consulta/{appointment_id}/ressincronizar")
+async def ressincronizar_consulta(appointment_id: str, body: ResyncBody,
+                                  _: None = Depends(verify_token)):
+    await _assert_appointment_scope(body.phone, appointment_id)
+    # Best-effort: a Eva fora do ar ou com falha parcial vira aviso, nunca 500.
+    try:
+        status_code, payload = await eva_client.post(
+            "/admin/panel/appointments/sync", {"appointment_id": appointment_id})
+    except Exception:
+        logger.exception("ressincronizar_consulta: sync na Eva falhou")
+        return {"ok": False, "sync_warning": _RESYNC_WARNING}
+    if status_code != 200 or (isinstance(payload, dict) and payload.get("warnings")):
+        return {"ok": False, "sync_warning": _RESYNC_WARNING}
+    try:
+        await attendant_db.log_event("attendant_resync_appointment", body.phone,
+                                     {"appointment_id": appointment_id, "agent": body.agent})
+    except Exception:
+        logger.exception("ressincronizar_consulta: log_event falhou")
     return {"ok": True}
 
 

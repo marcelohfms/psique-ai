@@ -305,6 +305,113 @@ async def append_payment_receipt(
             )
 
 
+def _read_payment_grid(service, spreadsheet_id: str) -> dict:
+    return service.spreadsheets().get(
+        spreadsheetId=spreadsheet_id,
+        includeGridData=True,
+        ranges=[_PAYMENTS_SHEET_RANGE],
+        fields="sheets(data(rowData(values(formattedValue,textFormatRuns))))",
+    ).execute()
+
+
+async def read_payment_rows() -> list[dict]:
+    """Lê a aba Pagamentos (sem o cabeçalho) com o texto das colunas e o link da coluna I.
+
+    Retorna dicts com row (1-based), paciente, medico, data_consulta, valor,
+    telefone e comprovante_uri (format.link.uri do primeiro textFormatRuns da
+    coluna I, ou "" quando não há link). Sem GOOGLE_SHEETS_PAYMENTS_ID, loga e
+    devolve lista vazia.
+    """
+    spreadsheet_id = os.environ.get("GOOGLE_SHEETS_PAYMENTS_ID")
+    if not spreadsheet_id:
+        logger.error("GOOGLE_SHEETS_PAYMENTS_ID not set — cannot read payments sheet")
+        return []
+
+    service = build("sheets", "v4", credentials=_credentials())
+    loop = asyncio.get_running_loop()
+    grid = await loop.run_in_executor(None, _read_payment_grid, service, spreadsheet_id)
+
+    sheets = grid.get("sheets") or [{}]
+    data = (sheets[0].get("data") or [{}])[0]
+    row_data = data.get("rowData") or []
+
+    def text(values: list, idx: int) -> str:
+        if idx >= len(values):
+            return ""
+        return values[idx].get("formattedValue") or ""
+
+    out: list[dict] = []
+    for i, row in enumerate(row_data):
+        if i == 0:
+            continue  # cabeçalho
+        values = row.get("values") or []
+        uri = ""
+        if len(values) > 8:
+            runs = values[8].get("textFormatRuns") or []
+            if runs:
+                uri = (runs[0].get("format") or {}).get("link", {}).get("uri") or ""
+        out.append({
+            "row": i + 1,
+            "paciente": text(values, 1),
+            "medico": text(values, 2),
+            "data_consulta": text(values, 3),
+            "valor": text(values, 4),
+            "telefone": text(values, 5),
+            "comprovante_uri": uri,
+        })
+    return out
+
+
+async def update_payment_row(
+    row: int,
+    *,
+    paciente: str | None = None,
+    medico: str | None = None,
+    data_consulta: str | None = None,
+    comprovante: tuple[str, str] | None = None,
+) -> None:
+    """Corrige células de uma linha existente da aba Pagamentos (row é 1-based).
+
+    Só escreve os campos não-None: B (Paciente), C (Médico), D (Data da Consulta)
+    via values().update, e I (Comprovante) via _set_hyperlink_cell, que preserva
+    o hyperlink. A coluna I nunca é escrita por values().update.
+    """
+    spreadsheet_id = os.environ.get("GOOGLE_SHEETS_PAYMENTS_ID")
+    if not spreadsheet_id:
+        logger.error("GOOGLE_SHEETS_PAYMENTS_ID not set — cannot update payments sheet")
+        return
+
+    cells = [
+        (f"Pagamentos!B{row}", paciente),
+        (f"Pagamentos!C{row}", medico),
+        (f"Pagamentos!D{row}", data_consulta),
+    ]
+    cells = [(rng, val) for rng, val in cells if val is not None]
+    if not cells and comprovante is None:
+        return
+
+    service = build("sheets", "v4", credentials=_credentials())
+    loop = asyncio.get_running_loop()
+
+    def _write_cell(rng: str, value: str) -> None:
+        service.spreadsheets().values().update(
+            spreadsheetId=spreadsheet_id,
+            range=rng,
+            valueInputOption="USER_ENTERED",
+            body={"values": [[value]]},
+        ).execute()
+
+    for rng, val in cells:
+        await loop.run_in_executor(None, _write_cell, rng, val)
+
+    if comprovante is not None:
+        drive_link, filename = comprovante
+        await loop.run_in_executor(
+            None, _set_hyperlink_cell, service, spreadsheet_id,
+            f"Pagamentos!I{row}:I{row}", drive_link, filename,
+        )
+
+
 async def append_refund_request(
     patient_name: str,
     phone: str,

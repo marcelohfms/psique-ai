@@ -335,6 +335,16 @@ async def apply_edit(req: dict) -> dict:
             "appointment_id": appointment_id, "new_datetime": new["start"].replace(tzinfo=None).isoformat(),
             "fee_paid": bool(row.get("booking_fee_paid_at") or row.get("booking_fee_waived")), **meta})
 
+    # Depois dos eventos (a contagem de remarcação depende deles). Best-effort: a edição já está salva; Drive e planilha ainda têm a data antiga.
+    try:
+        from app.appointment_sync import sync_appointment_external
+        sync = await sync_appointment_external(
+            appointment_id, old_appointment_dt=req["start"].strftime("%d/%m/%Y %H:%M"))
+        warnings.extend(sync.get("warnings") or [])
+    except Exception:
+        _logger.exception("panel edit: sync externo falhou appt=%s", appointment_id)
+        warnings.append("a sincronização externa falhou; use o botão Ressincronizar")
+
     old_line = _line(old_doctor, req["start"], row.get("session_note") or "", row.get("modality") or "", req["minutes"])
     new_line = _line(new_doctor, new["start"], new["note"], new["modality"], new["minutes"])
     if req["notify"]:
