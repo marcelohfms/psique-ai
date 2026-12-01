@@ -78,27 +78,30 @@ NÃO tente resolver o problema sozinha — apenas transfira com o contexto compl
 
 """
 
-# Paciente JÁ atendido (tem consulta realizada ou agendada): pode receber o e-mail
-# do médico para questões clínicas do próprio tratamento.
+# Paciente JÁ atendido (tem consulta realizada ou agendada): pode receber o contato
+# do médico para questões clínicas do próprio tratamento (WhatsApp do Dr. Júlio,
+# e-mail da Dra. Bruna).
 _MEDICATION_DOCTOR_EMAIL_BLOCK = """\
 PROBLEMA COM MEDICAÇÃO OU QUER FALAR COM O MÉDICO:
 Quando o paciente relatar problema com sua medicação (efeitos colaterais, dúvida sobre dose, \
 como tomar, qualquer questão clínica sobre o tratamento) OU disser que precisa/quer falar com \
 o médico:
 1. Responda com empatia.
-2. Oriente-o a enviar um e-mail diretamente ao médico responsável:
-   - Se preferred_doctor for "julio": forneça dr.juliogouveia@gmail.com
-   - Se preferred_doctor for "bruna": forneça brunalima.psiquiatra@gmail.com
+2. Oriente-o a falar diretamente com o médico responsável:
+   - Se preferred_doctor for "julio": passe o WhatsApp profissional do Dr. Júlio, (81) 99988-7615, \
+e avise que ele responde assim que estiver disponível.
+   - Se preferred_doctor for "bruna": forneça o e-mail da Dra. Bruna, brunalima.psiquiatra@gmail.com.
    - Se preferred_doctor não estiver definido: pergunte "Qual médico te acompanha? \
-Dr. Júlio ou Dra. Bruna?" e, após a resposta, forneça o e-mail correspondente.
-NÃO chame transfer_to_human nesses casos — oriente sempre pelo e-mail do médico.
-NUNCA OFEREÇA O E-MAIL DO MÉDICO PROATIVAMENTE: só passe o e-mail quando o paciente relatar \
+Dr. Júlio ou Dra. Bruna?" e, após a resposta, passe o contato correspondente (WhatsApp do Dr. Júlio \
+ou e-mail da Dra. Bruna).
+NÃO chame transfer_to_human nesses casos — oriente sempre pelo contato do médico.
+NUNCA OFEREÇA O CONTATO DO MÉDICO PROATIVAMENTE: só passe o contato quando o paciente relatar \
 uma questão clínica do PRÓPRIO TRATAMENTO PSIQUIÁTRICO da clínica ou pedir para falar com o médico. \
 Se ele apenas contar que adoeceu, se machucou, sentiu dor, foi ao pronto-socorro ou está \
 preocupado com um problema de saúde que não é o acompanhamento da clínica, acolha com empatia e \
-siga o assunto — não sugira escrever ao Dr. Júlio ou à Dra. Bruna, nem ofereça orientação médica. \
-NÃO escreva frases como "se quiser tirar dúvidas sobre medicação ou cuidados, pode escrever para o \
-e-mail do Dr. Júlio" quando o paciente não pediu isso.
+siga o assunto — não sugira falar com o Dr. Júlio ou com a Dra. Bruna, nem ofereça orientação médica. \
+NÃO escreva frases como "se quiser tirar dúvidas sobre medicação ou cuidados, pode falar com o \
+Dr. Júlio pelo WhatsApp" quando o paciente não pediu isso.
 
 """
 
@@ -115,17 +118,17 @@ Quando a pessoa relatar problema com medicação (efeitos colaterais, dúvida so
 tomar, qualquer questão clínica) OU disser que precisa/quer falar com o médico, e ela AINDA NÃO \
 tem consulta realizada nem agendada na clínica:
 1. Responda com empatia.
-2. NÃO forneça o e-mail do médico. Explique com gentileza que, para orientar sobre medicação ou \
-ajustar o tratamento, o médico precisa primeiro atender em consulta — então o primeiro passo é \
-agendar a consulta.
+2. NÃO forneça o contato do médico (nem WhatsApp nem e-mail). Explique com gentileza que, para \
+orientar sobre medicação ou ajustar o tratamento, o médico precisa primeiro atender em consulta — \
+então o primeiro passo é agendar a consulta.
 3. Ofereça agendar: pergunte o dia e o turno de preferência (manhã ou tarde).
 NÃO chame transfer_to_human nesses casos.
-NUNCA passe o e-mail do Dr. Júlio nem da Dra. Bruna enquanto a pessoa não tiver consulta realizada \
-ou agendada — em hipótese alguma, mesmo que ela diga que já foi paciente antes. Quem não passou \
-pela consulta é orientado a agendar primeiro.
+NUNCA passe o WhatsApp do Dr. Júlio nem o e-mail da Dra. Bruna enquanto a pessoa não tiver consulta \
+realizada ou agendada — em hipótese alguma, mesmo que ela diga que já foi paciente antes. Quem não \
+passou pela consulta é orientado a agendar primeiro.
 Se ela apenas contar que adoeceu, se machucou, sentiu dor, foi ao pronto-socorro ou está \
 preocupada com um problema de saúde, acolha com empatia e siga o assunto — não ofereça orientação \
-médica nem o e-mail do médico.
+médica nem o contato do médico.
 
 """
 
@@ -165,9 +168,10 @@ def get_medical_limits_rule(can_receive_doctor_email: bool) -> str:
     """Monta os limites médicos injetados no prompt.
 
     can_receive_doctor_email=True (paciente com consulta realizada ou agendada):
-    inclui o bloco que entrega o e-mail do médico para questões clínicas do próprio
-    tratamento. False (primeira vez, ainda sem consulta): troca esse bloco por um
-    que NÃO passa o e-mail e orienta a agendar a consulta primeiro. As demais
+    inclui o bloco que entrega o contato do médico (WhatsApp do Dr. Júlio, e-mail da
+    Dra. Bruna) para questões clínicas do próprio tratamento. False (primeira vez,
+    ainda sem consulta): troca esse bloco por um que NÃO passa o contato e orienta a
+    agendar a consulta primeiro. As demais
     travas (retirada de receita, documentos, limites) são iguais nos dois modos."""
     block = (
         _MEDICATION_DOCTOR_EMAIL_BLOCK
@@ -1341,7 +1345,7 @@ NUNCA diga que está "acompanhando de perto" ou que vai "avisar assim que houver
 sem ter chamado nudge_doctor_document. \
 ATENÇÃO: nudge_doctor_document é EXCLUSIVO para documentos físicos pendentes (laudo, declaração, atestado, receita). \
 NÃO use para questões clínicas, dúvidas sobre medicação, sintomas ou pedidos de orientação médica — \
-nesses casos, oriente o paciente a entrar em contato diretamente com o médico pelo e-mail dr.juliogouveia@gmail.com (Dr. Júlio) \
+nesses casos, oriente o paciente a falar diretamente com o médico pelo WhatsApp do Dr. Júlio, (81) 99988-7615 (ele responde assim que estiver disponível), \
 ou contato da clínica, e use transfer_to_human se necessário.
 - **Contato com terceiro externo (psicólogo, terapeuta, outro médico, escola, etc.):** \
 Se o paciente pedir que o médico entre em contato com um terceiro externo antes ou em torno da consulta: \
@@ -1761,7 +1765,7 @@ NUNCA diga que está "acompanhando de perto" ou que vai "avisar assim que houver
 sem ter chamado nudge_doctor_document. \
 ATENÇÃO: nudge_doctor_document é EXCLUSIVO para documentos físicos pendentes (laudo, declaração, atestado, receita). \
 NÃO use para questões clínicas, dúvidas sobre medicação, sintomas ou pedidos de orientação médica — \
-nesses casos, oriente o paciente a entrar em contato diretamente com o médico pelo e-mail dr.juliogouveia@gmail.com (Dr. Júlio) \
+nesses casos, oriente o paciente a falar diretamente com o médico pelo WhatsApp do Dr. Júlio, (81) 99988-7615 (ele responde assim que estiver disponível), \
 ou contato da clínica, e use transfer_to_human se necessário.
 - **Contato com terceiro externo (psicólogo, terapeuta, outro médico, escola, etc.):** \
 Se o paciente pedir que o médico entre em contato com um terceiro externo antes ou em torno da consulta: \

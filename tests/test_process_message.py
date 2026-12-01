@@ -4459,10 +4459,11 @@ def test_medical_limits_forbid_proactively_offering_doctor_email():
     o paciente pede ou traz questão do próprio tratamento na clínica."""
     from app.graph.prompts import MEDICAL_LIMITS_RULE
 
-    assert "NUNCA OFEREÇA O E-MAIL DO MÉDICO PROATIVAMENTE" in MEDICAL_LIMITS_RULE
+    assert "NUNCA OFEREÇA O CONTATO DO MÉDICO PROATIVAMENTE" in MEDICAL_LIMITS_RULE
     assert "PRÓPRIO TRATAMENTO PSIQUIÁTRICO" in MEDICAL_LIMITS_RULE
     # O fluxo legítimo (paciente pede / problema de medicação) continua de pé.
-    assert "dr.juliogouveia@gmail.com" in MEDICAL_LIMITS_RULE
+    # Dr. Júlio agora é WhatsApp; Dra. Bruna segue por e-mail.
+    assert "(81) 99988-7615" in MEDICAL_LIMITS_RULE
     assert "brunalima.psiquiatra@gmail.com" in MEDICAL_LIMITS_RULE
 
 
@@ -4476,19 +4477,33 @@ def test_medical_limits_rule_builder_keeps_email_for_established_patient():
     from app.graph.prompts import get_medical_limits_rule
 
     rule = get_medical_limits_rule(can_receive_doctor_email=True)
-    assert "dr.juliogouveia@gmail.com" in rule
+    assert "(81) 99988-7615" in rule
     assert "brunalima.psiquiatra@gmail.com" in rule
     # As demais travas (documentos/limites) continuam presentes nos dois modos.
     assert "NUNCA OFEREÇA DOCUMENTOS PROATIVAMENTE" in rule
+
+
+def test_medical_limits_rule_julio_via_whatsapp():
+    """Dr. Júlio deixou de ser contatado por e-mail: o paciente com consulta recebe
+    o WhatsApp profissional dele, com o aviso de que responde quando estiver
+    disponível. A Dra. Bruna segue por e-mail."""
+    from app.graph.prompts import get_medical_limits_rule
+
+    rule = get_medical_limits_rule(can_receive_doctor_email=True)
+    assert "WhatsApp profissional do Dr. Júlio" in rule
+    assert "(81) 99988-7615" in rule
+    assert "responde assim que estiver disponível" in rule
+    # O e-mail antigo do Dr. Júlio não aparece mais em lugar nenhum da regra.
+    assert "dr.juliogouveia@gmail.com" not in rule
 
 
 def test_medical_limits_rule_builder_omits_email_for_first_timer():
     from app.graph.prompts import get_medical_limits_rule
 
     rule = get_medical_limits_rule(can_receive_doctor_email=False)
-    assert "dr.juliogouveia@gmail.com" not in rule
+    assert "(81) 99988-7615" not in rule
     assert "brunalima.psiquiatra@gmail.com" not in rule
-    # No lugar do e-mail, orienta a agendar a consulta primeiro.
+    # No lugar do contato, orienta a agendar a consulta primeiro.
     assert "agendar" in rule.lower()
     # As travas de documentos/limites continuam de pé.
     assert "NUNCA OFEREÇA DOCUMENTOS PROATIVAMENTE" in rule
@@ -4516,7 +4531,7 @@ async def test_patient_agent_first_timer_without_consultation_omits_doctor_email
     # O e-mail do médico do bloco de medicação (único lugar onde a Dra. Bruna
     # aparece) não deve estar no prompt; no lugar, a variante de primeira vez.
     assert "brunalima.psiquiatra@gmail.com" not in system_msg.content
-    assert "oriente sempre pelo e-mail do médico" not in system_msg.content
+    assert "oriente sempre pelo contato do médico" not in system_msg.content
     assert "não tiver consulta realizada" in system_msg.content
 
 
@@ -4530,7 +4545,7 @@ async def test_patient_agent_with_consultation_on_record_keeps_doctor_email():
     system_msg = await _run_patient_agent(state, has_consultation=True)
     assert system_msg is not None
     assert "brunalima.psiquiatra@gmail.com" in system_msg.content
-    assert "oriente sempre pelo e-mail do médico" in system_msg.content
+    assert "oriente sempre pelo contato do médico" in system_msg.content
 
 
 async def test_collect_prompt_omits_doctor_email():
