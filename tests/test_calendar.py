@@ -1248,3 +1248,45 @@ def test_prompt_confirmacao_presenca_reconhece_os_dois_lembretes():
         # Gatilho do reforço da tarde (a correção): trecho estável do texto do
         # template lembrete_confirmacao_tarde.
         assert "Ainda não recebi a confirmação de presença" in block
+
+
+# ── schedule_overrides (banco) nas regras de grade ───────────────────────────
+
+def _db_cache(doctor, date_str, windows, source="panel"):
+    return _patch("app.schedule_overrides._CACHE", {doctor: {date_str: [(source, windows)]}})
+
+
+def test_grid_violation_respects_db_block():
+    with _db_cache("julio", "2026-10-05", []):
+        assert grid_violation("julio", _dt(2026, 10, 5, 9, 0, tzinfo=_TZR), 60) == "dia_bloqueado"
+
+
+def test_grid_violation_respects_partial_db_block():
+    with _db_cache("julio", "2026-10-05", [(15, 0, 17, 0, "escolha")]):
+        assert grid_violation("julio", _dt(2026, 10, 5, 9, 0, tzinfo=_TZR), 60) == "fora_da_excecao"
+        assert grid_violation("julio", _dt(2026, 10, 5, 15, 0, tzinfo=_TZR), 60) is None
+
+
+async def test_get_available_slots_hides_blocked(freeze_calendar_now):
+    from app.google_calendar import get_available_slots
+
+    with _db_cache("julio", "2026-03-23", []), \
+         patch("app.google_calendar._credentials", return_value=MagicMock()), \
+         patch("app.google_calendar.build", return_value=_make_service([])):
+        slots = await get_available_slots(
+            calendar_id="cal-test", preferred_day="2026-03-23",
+            preferred_shift="manha", slot_minutes=60, doctor_key="julio",
+        )
+    assert slots == []
+
+
+def test_existing_exceptions_still_hold():
+    # Cache vazio: o dicionário continua valendo (fallback).
+    exc = {"julio": {"2026-10-05": []}}
+    with _patch("app.schedule_overrides._CACHE", {}), \
+         _patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", exc):
+        assert grid_violation("julio", _dt(2026, 10, 5, 9, 0, tzinfo=_TZR), 60) == "dia_bloqueado"
+    # Linha do banco vence o dicionário.
+    with _db_cache("julio", "2026-10-05", [(9, 0, 12, 0, "escolha")]), \
+         _patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", exc):
+        assert grid_violation("julio", _dt(2026, 10, 5, 9, 0, tzinfo=_TZR), 60) is None

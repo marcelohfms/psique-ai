@@ -184,6 +184,28 @@ def subtract_windows(
     return result
 
 
+def _day_override(doctor: str, date_key: str):
+    """Janelas de exceção de uma data, ou None se não há exceção.
+
+    Contrato: a linha do banco (schedule_overrides) VENCE o dicionário
+    SCHEDULE_EXCEPTIONS, que segue como fallback até a migração (Task 6) o
+    remover. Tabela vazia = comportamento antigo. `[]` significa "não atende".
+    """
+    from app.schedule_overrides import effective_override
+
+    wins = effective_override(doctor, date_key)
+    if wins is not None:
+        return wins
+    return SCHEDULE_EXCEPTIONS.get(doctor, {}).get(date_key)
+
+
+def _merged_exceptions(doctor: str) -> dict:
+    """Dicionário + linhas do banco (banco vence) para resumos/enumerações."""
+    from app.schedule_overrides import effective_overrides
+
+    return {**SCHEDULE_EXCEPTIONS.get(doctor, {}), **effective_overrides(doctor)}
+
+
 def grid_violation(doctor: str, start: datetime, slot_minutes: int) -> str | None:
     """Confere `start` (já em Recife) contra a grade do médico.
 
@@ -191,12 +213,11 @@ def grid_violation(doctor: str, start: datetime, slot_minutes: int) -> str | Non
     dia_bloqueado | fora_da_excecao | dia_sem_atendimento | fora_da_grade | estoura_expediente.
     Fonte única da regra usada por confirm_appointment e pelo painel da atendente.
     """
-    exc_map = SCHEDULE_EXCEPTIONS.get(doctor, {})
     date_key = start.date().isoformat()
     slot_min = start.hour * 60 + start.minute
 
-    if date_key in exc_map:
-        day_wins = exc_map[date_key]
+    day_wins = _day_override(doctor, date_key)
+    if day_wins is not None:
         if not day_wins:
             return "dia_bloqueado"
         if not any((sh * 60 + sm) <= slot_min < (eh * 60 + em) for sh, sm, eh, em, _ in day_wins):
@@ -253,7 +274,8 @@ def format_doctor_schedules() -> str:
     today = date.today()
     # Map each doctor's upcoming exceptions: weekday → (date_str, windows | None)
     upcoming_exceptions: dict[str, dict[int, tuple[str, list | None]]] = {}
-    for doctor_key, exc_map in SCHEDULE_EXCEPTIONS.items():
+    for doctor_key in set(SCHEDULE_EXCEPTIONS) | set(DOCTOR_SCHEDULES):
+        exc_map = _merged_exceptions(doctor_key)
         for date_str, windows in exc_map.items():
             exc_date = date.fromisoformat(date_str)
             if 0 <= (exc_date - today).days <= 14:
@@ -381,7 +403,7 @@ def format_doctor_days_summary(days_ahead: int = 14) -> str:
     for doctor_key in DOCTOR_SCHEDULES:
         label = _DOCTOR_LABELS.get(doctor_key, doctor_key)
         entries: list[str] = []
-        for date_str, windows in sorted(SCHEDULE_EXCEPTIONS.get(doctor_key, {}).items()):
+        for date_str, windows in sorted(_merged_exceptions(doctor_key).items()):
             exc_date = date.fromisoformat(date_str)
             if not 0 <= (exc_date - today).days <= days_ahead:
                 continue
@@ -824,9 +846,9 @@ async def get_available_slots(
 
     # Check for date-specific exception first
     date_key = target_date.isoformat()
-    doctor_exceptions = SCHEDULE_EXCEPTIONS.get(doctor_key or "", {})
-    if date_key in doctor_exceptions:
-        day_windows_raw = doctor_exceptions[date_key]  # may be [] (no work that day)
+    _day_exc = _day_override(doctor_key or "", date_key)
+    if _day_exc is not None:
+        day_windows_raw = _day_exc  # may be [] (no work that day)
     elif doctor_schedule:
         day_windows_raw = doctor_schedule.get(weekday)
     else:
@@ -836,7 +858,7 @@ async def get_available_slots(
     # sem limite ("qualquer" turno, ou médico sem grade cadastrada).
     latest_start_dt: datetime | None = None
 
-    if doctor_schedule or date_key in doctor_exceptions:
+    if doctor_schedule or _day_exc is not None:
         if day_windows_raw is None:
             return []  # doctor doesn't work on this day
         if shift in SHIFT_HOURS:
@@ -966,12 +988,10 @@ async def get_available_slots(
     # Uses _get_doctor_schedule so that SCHEDULE_CHANGES are respected.
     if doctor_key and doctor_key in DOCTOR_SCHEDULES:
         validated: list[tuple[datetime, str]] = []
-        exc_map = SCHEDULE_EXCEPTIONS.get(doctor_key, {})
         for slot_dt, mod in slots:
             slot_date_key = slot_dt.date().isoformat()
-            if slot_date_key in exc_map:
-                day_wins = exc_map[slot_date_key]
-            else:
+            day_wins = _day_override(doctor_key, slot_date_key)
+            if day_wins is None:
                 day_wins = DOCTOR_SCHEDULES[doctor_key].get(slot_dt.weekday(), [])
             slot_min = slot_dt.hour * 60 + slot_dt.minute
             if any(
