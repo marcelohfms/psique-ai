@@ -2682,11 +2682,10 @@ async def reschedule_appointment(
         slot_duration_minutes = 40
 
     # Reject slots on exception days (e.g. doctor on leave)
-    from app.google_calendar import SCHEDULE_EXCEPTIONS
-    _exc_map_r = SCHEDULE_EXCEPTIONS.get(doctor, {})
+    from app.google_calendar import _day_override
     _date_key_r = new_start.date().isoformat()
-    if _date_key_r in _exc_map_r:
-        _day_wins_r = _exc_map_r[_date_key_r]
+    _day_wins_r = _day_override(doctor, _date_key_r)
+    if _day_wins_r is not None:
         if not _day_wins_r:
             return (
                 f"[INSTRUÇÃO INTERNA — NÃO ENVIE AO PACIENTE] "

@@ -238,6 +238,9 @@ async def lifespan(app: FastAPI):
 
     async with _graph_lifespan(app):
         await start_scheduler()
+        from app.schedule_overrides import refresh_cache, start_refresh_loop
+        await refresh_cache()
+        overrides_task = asyncio.create_task(start_refresh_loop())
         # Rede de segurança contra mensagem muda perdida no buffer. In-process: a
         # varredura reprocessa via process_message, que depende do grafo (com o
         # checkpointer já montado acima) e dos locks em memória.
@@ -245,6 +248,7 @@ async def lifespan(app: FastAPI):
         try:
             yield
         finally:
+            overrides_task.cancel()
             await stop_lost_message_sweep(sweep_task)
             await stop_scheduler()
 
@@ -658,6 +662,22 @@ async def admin_panel_refund_message(request: Request, x_admin_secret: str | Non
     _check_admin_secret(x_admin_secret)
     from app import panel_booking
     return await _run_panel(panel_booking.send_refund_message, request)
+
+
+@app.post("/admin/panel/schedule/block")
+async def admin_panel_schedule_block(request: Request, x_admin_secret: str | None = Header(default=None)):
+    """Bloqueio de agenda feito pela atendente. Ver app/panel_schedule.py."""
+    _check_admin_secret(x_admin_secret)
+    from app import panel_schedule
+    return await _run_panel(panel_schedule.handle_block, request)
+
+
+@app.post("/admin/panel/schedule/unblock")
+async def admin_panel_schedule_unblock(request: Request, x_admin_secret: str | None = Header(default=None)):
+    """Liberação de um bloqueio do painel. Ver app/panel_schedule.py."""
+    _check_admin_secret(x_admin_secret)
+    from app import panel_schedule
+    return await _run_panel(panel_schedule.handle_unblock, request)
 
 
 @app.post("/admin/panel/appointments/edit")
