@@ -166,6 +166,10 @@ JOBS: tuple[Job, ...] = (
     # 18h: a agenda do dia seguinte. Depois das 20h já não serve ao médico.
     Job("doctor_daily_agenda", "send_doctor_daily_agenda", At(18, grace_hours=2),
         _SUPABASE + _SMTP),
+    # Feriados viram linhas em schedule_overrides + eventos "🔒 Bloqueado" no Calendar.
+    # Idempotente (não duplica), então a janela de tolerância é larga.
+    Job("materialize_holiday_blocks", "materialize_holiday_blocks", At(3, grace_hours=12),
+        _SUPABASE + _GOOGLE),
     Job("update_patient_ages", "update_patient_ages", At(0, monthday=1, grace_hours=12),
         _SUPABASE),
     # Rede de segurança: acha comprovante que sumiu na ingestão (webhook da Meta que

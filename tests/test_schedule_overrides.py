@@ -65,3 +65,19 @@ async def test_refresh_cache_parses_rows_into_tuples():
     with patch("app.schedule_overrides.get_supabase", AsyncMock(return_value=client)):
         await so.refresh_cache()
     assert so.effective_override("julio", "2026-12-10") == [(14, 0, 16, 0, "escolha")]
+
+
+async def test_list_rows_through_is_upper_bound():
+    from datetime import date
+    q = MagicMock()
+    for m in ("select", "in_", "gte", "lte", "order"):
+        getattr(q, m).return_value = q
+    q.execute = AsyncMock(return_value=type("R", (), {"data": [{"id": "1"}]})())
+    client = MagicMock()
+    client.table.return_value = q
+    with patch("app.schedule_overrides.get_supabase", AsyncMock(return_value=client)):
+        rows = await so.list_rows(("holiday",), through=date(2027, 6, 1))
+    assert rows == [{"id": "1"}]
+    q.in_.assert_called_once_with("source", ["holiday"])
+    q.gte.assert_called_once_with("date", date.today().isoformat())
+    q.lte.assert_called_once_with("date", "2027-06-01")

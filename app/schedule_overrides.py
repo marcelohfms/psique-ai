@@ -97,9 +97,12 @@ async def delete_row(row_id: str) -> dict | None:
 
 
 async def list_rows(sources: tuple[str, ...], through: date | None = None) -> list[dict]:
+    """Linhas das fontes dadas, de hoje em diante. `through` é o limite superior
+    (inclusive): devolve today <= date <= through. Sem `through`, só o piso de hoje."""
     client = await get_supabase()
     q = client.table(_TABLE).select("*").in_("source", list(sources))
+    q = q.gte("date", date.today().isoformat())
     if through is not None:
-        q = q.gte("date", through.isoformat())
+        q = q.lte("date", through.isoformat())
     resp = await q.order("date").execute()
     return resp.data or []
