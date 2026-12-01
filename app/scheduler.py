@@ -168,8 +168,10 @@ JOBS: tuple[Job, ...] = (
         _SUPABASE + _SMTP),
     # Feriados viram linhas em schedule_overrides + eventos "🔒 Bloqueado" no Calendar.
     # Idempotente (não duplica), então a janela de tolerância é larga.
+    # Desligado por padrão: só roda com HOLIDAYS_MATERIALIZE_ENABLED definida (ex. "1"),
+    # para o merge não escrever nas agendas reais no primeiro ciclo das 3h.
     Job("materialize_holiday_blocks", "materialize_holiday_blocks", At(3, grace_hours=12),
-        _SUPABASE + _GOOGLE),
+        _SUPABASE + _GOOGLE + ("HOLIDAYS_MATERIALIZE_ENABLED",)),
     Job("update_patient_ages", "update_patient_ages", At(0, monthday=1, grace_hours=12),
         _SUPABASE),
     # Rede de segurança: acha comprovante que sumiu na ingestão (webhook da Meta que

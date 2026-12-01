@@ -48,6 +48,7 @@ async def _run(service, rows, add_row, create_event, extra=None):
     with patch.object(m, "holidays_in_range", return_value=HOLIDAYS), \
          patch.object(m, "list_rows", AsyncMock(side_effect=lambda *a, **k: list(rows))), \
          patch.object(m, "add_row", add_row), \
+         patch.object(m, "refresh_cache", extra.setdefault("refresh", AsyncMock())), \
          patch.object(m, "set_event_ids", extra.setdefault("set_ids", AsyncMock())), \
          patch.object(m, "_create_event", create_event), \
          patch.object(m, "_build_service", return_value=service):

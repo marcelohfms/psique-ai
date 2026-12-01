@@ -22,7 +22,7 @@ from googleapiclient.discovery import build
 
 from app.google_calendar import TIMEZONE, TZ, _create_event, _credentials, _get_doctor_schedule
 from app.holidays_pe import holidays_in_range
-from app.schedule_overrides import add_row, list_rows, set_event_ids
+from app.schedule_overrides import add_row, list_rows, refresh_cache, set_event_ids
 
 logger = logging.getLogger(__name__)
 
@@ -123,9 +123,12 @@ async def main() -> None:
             else:
                 await add_row(
                     doctor_key=doctor_key, d=d, windows=[], source="holiday",
-                    note=name, calendar_event_ids=event_ids, created_by="scheduler",
+                    note=name, calendar_event_ids=event_ids, created_by="scheduler", refresh=False,
                 )
                 new_rows += 1
+
+    if new_rows:
+        await refresh_cache()  # uma vez só, não a cada inserção
 
     print(f"Feriados no horizonte: {len(holidays)}. Linhas novas: {new_rows}. Eventos novos: {new_events}.")
 

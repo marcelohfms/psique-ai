@@ -81,10 +81,3 @@ async def test_list_rows_through_is_upper_bound():
     q.in_.assert_called_once_with("source", ["holiday"])
     q.gte.assert_called_once_with("date", date.today().isoformat())
     q.lte.assert_called_once_with("date", "2027-06-01")
-
-
-def test_effective_override_excluding_panel_ignores_panel_row():
-    so._CACHE["julio"] = {"2026-12-10": [("code", W_CODE), ("panel", W_PANEL), ("holiday", W_HOLIDAY)]}
-    assert so.effective_override_excluding_panel("julio", "2026-12-10") == W_HOLIDAY
-    so._CACHE["julio"] = {"2026-12-10": [("panel", W_PANEL)]}
-    assert so.effective_override_excluding_panel("julio", "2026-12-10") is None

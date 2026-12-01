@@ -259,3 +259,11 @@ def test_reconcile_job_registered_with_env():
     env = set(job.env)
     for var in ("OPENAI_API_KEY", "CHATWOOT_BASE_URL", "SMTP_HOST", "CLINIC_NOTIFY_EMAIL"):
         assert var in env, var
+
+
+def test_holiday_materialize_gated_by_env():
+    from app.scheduler import JOBS
+    job = next(j for j in JOBS if j.name == "materialize_holiday_blocks")
+    base = {k: "x" for k in job.env if k != "HOLIDAYS_MATERIALIZE_ENABLED"}
+    assert missing_env(job, base) == ["HOLIDAYS_MATERIALIZE_ENABLED"]
+    assert missing_env(job, {**base, "HOLIDAYS_MATERIALIZE_ENABLED": "1"}) == []
