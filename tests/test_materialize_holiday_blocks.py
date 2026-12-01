@@ -43,10 +43,12 @@ def _setup(existing_rows=None, existing_events=None):
     return service, rows, added, add_row, create_event
 
 
-async def _run(service, rows, add_row, create_event):
+async def _run(service, rows, add_row, create_event, extra=None):
+    extra = {} if extra is None else extra
     with patch.object(m, "holidays_in_range", return_value=HOLIDAYS), \
          patch.object(m, "list_rows", AsyncMock(side_effect=lambda *a, **k: list(rows))), \
          patch.object(m, "add_row", add_row), \
+         patch.object(m, "set_event_ids", extra.setdefault("set_ids", AsyncMock())), \
          patch.object(m, "_create_event", create_event), \
          patch.object(m, "_build_service", return_value=service):
         await m.main()
@@ -90,3 +92,21 @@ async def test_skips_occupied_slot():
     hours = sorted(int(e["start"]["dateTime"][11:13]) for _, e in service.created)
     assert 10 not in hours and 14 not in hours
     assert len(hours) == 7
+
+
+async def test_existing_row_gets_new_event_ids():
+    rows = [{"id": "r1", "doctor_key": "julio", "date": "2026-07-16",
+             "calendar_event_ids": ["old"]},
+            {"id": "r2", "doctor_key": "bruna", "date": "2026-07-16",
+             "calendar_event_ids": []}]
+    existing = {"dr.juliogouveia@gmail.com": [
+        {"summary": "🔒 Bloqueado", "status": "confirmed",
+         "start": {"dateTime": f"2026-07-16T{h:02d}:00:00-03:00"},
+         "end": {"dateTime": f"2026-07-16T{h+1:02d}:00:00-03:00"}}
+        for h in (9, 10, 11, 14, 15, 16, 17, 18)]}
+    service, rows, added, add_row, create_event = _setup(rows, existing)
+    extra = {"set_ids": AsyncMock()}
+    await _run(service, rows, add_row, create_event, extra)
+    assert added == []
+    assert len(service.created) == 1  # só a hora 19 estava livre
+    extra["set_ids"].assert_awaited_once_with("r1", ["old", "evt1"])

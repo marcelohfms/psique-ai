@@ -96,6 +96,11 @@ async def delete_row(row_id: str) -> dict | None:
     return resp.data[0] if resp.data else None
 
 
+async def set_event_ids(row_id: str, calendar_event_ids: list[str]) -> None:
+    client = await get_supabase()
+    await client.table(_TABLE).update({"calendar_event_ids": calendar_event_ids}).eq("id", row_id).execute()
+
+
 async def list_rows(sources: tuple[str, ...], through: date | None = None) -> list[dict]:
     """Linhas das fontes dadas, de hoje em diante. `through` é o limite superior
     (inclusive): devolve today <= date <= through. Sem `through`, só o piso de hoje."""

@@ -34,3 +34,21 @@ def test_known_feriados_in_schedule_exceptions_are_recognized():
     for ds in known:
         assert ds in SCHEDULE_EXCEPTIONS["bruna"] or ds in SCHEDULE_EXCEPTIONS["julio"]
         assert is_holiday(date.fromisoformat(ds)), ds
+
+
+def test_carnaval_recognized():
+    assert is_holiday(date(2027, 2, 8)) == "Carnaval"
+    assert is_holiday(date(2027, 2, 9)) == "Carnaval"
+
+
+def test_corpus_christi_recognized():
+    assert is_holiday(date(2027, 5, 27)) == "Corpus Christi"
+
+
+def test_quarta_de_cinzas_not_blocked():
+    assert is_holiday(date(2027, 2, 10)) is None
+
+
+def test_other_optional_days_not_blocked():
+    assert is_holiday(date(2027, 12, 24)) is None
+    assert is_holiday(date(2027, 10, 28)) is None

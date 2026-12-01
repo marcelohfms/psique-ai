@@ -22,7 +22,7 @@ from googleapiclient.discovery import build
 
 from app.google_calendar import TIMEZONE, TZ, _create_event, _credentials, _get_doctor_schedule
 from app.holidays_pe import holidays_in_range
-from app.schedule_overrides import add_row, list_rows
+from app.schedule_overrides import add_row, list_rows, set_event_ids
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,7 @@ async def main() -> None:
         return
 
     existing = {
-        (r["doctor_key"], str(r["date"])[:10])
+        (r["doctor_key"], str(r["date"])[:10]): r
         for r in await list_rows(("holiday",), through=horizon)
     }
     service = _build_service()
@@ -113,7 +113,14 @@ async def main() -> None:
                     event_ids.append(await asyncio.to_thread(
                         _create_event, service, calendar_id, _block_event(d, h, name)))
             new_events += len(event_ids)
-            if (doctor_key, d.isoformat()) not in existing:
+            row = existing.get((doctor_key, d.isoformat()))
+            if row is not None:
+                if event_ids:
+                    # eventos novos de uma linha que já existia: guarda os ids
+                    # para o delete do painel conseguir removê-los depois
+                    await set_event_ids(
+                        row["id"], list(row.get("calendar_event_ids") or []) + event_ids)
+            else:
                 await add_row(
                     doctor_key=doctor_key, d=d, windows=[], source="holiday",
                     note=name, calendar_event_ids=event_ids, created_by="scheduler",

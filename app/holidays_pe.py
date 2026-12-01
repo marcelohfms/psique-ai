@@ -15,12 +15,23 @@ MUNICIPAL_RECIFE: tuple[tuple[int, int, str], ...] = (
     (12, 8, "Nossa Senhora da Conceição"),
 )
 
+# Do grupo "optional" do pacote, só estes entram (Carnaval seg/ter e Corpus Christi).
+# Quarta-feira de Cinzas, Dia do Servidor e as vésperas ficam de fora: a atendente
+# bloqueia à mão se a clínica fechar.
+_OPTIONAL_KEEP = ("Carnaval", "Corpus Christi")
+
 _CACHE: dict[int, dict[date, str]] = {}
+
+
+def _is_dropped_optional(d: date, name: str, year: int) -> bool:
+    public = holidays.Brazil(subdiv="PE", years=year)
+    return d not in public and name not in _OPTIONAL_KEEP
 
 
 def _year(year: int) -> dict[date, str]:
     if year not in _CACHE:
-        days = dict(holidays.Brazil(subdiv="PE", years=year).items())
+        pkg = holidays.Brazil(subdiv="PE", years=year, categories=("public", "optional"))
+        days = {d: n for d, n in pkg.items() if not _is_dropped_optional(d, n, year)}
         for month, day, name in MUNICIPAL_RECIFE:
             days.setdefault(date(year, month, day), name)
         _CACHE[year] = days
