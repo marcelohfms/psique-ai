@@ -142,6 +142,48 @@ def merge_adjacent_windows(
     return merged
 
 
+def subtract_windows(
+    windows: list[tuple[int, int, int, int, str]],
+    scope: str,
+    hours: list[int] | None,
+) -> list[tuple[int, int, int, int, str]]:
+    """Tira de `windows` o trecho bloqueado por `scope` e devolve o que sobra.
+
+    full_day -> nada sobra; morning -> corta tudo antes das 12h; afternoon ->
+    corta tudo a partir das 12h; hours -> corta as horas cheias de `hours`
+    (11 = 11:00-12:00), podendo partir uma janela em duas. A modalidade de cada
+    janela é preservada. Pedaços separados não são colados de volta, então a
+    regra do Júlio (bloco precisa caber numa janela) enxerga o buraco.
+    """
+    if scope == "full_day":
+        return []
+    if scope == "morning":
+        cuts = [(0, 12 * 60)]
+    elif scope == "afternoon":
+        cuts = [(12 * 60, 24 * 60)]
+    elif scope == "hours":
+        cuts = [(h * 60, (h + 1) * 60) for h in sorted(set(hours or []))]
+    else:
+        raise ValueError(f"scope inválido: {scope!r}")
+
+    result: list[tuple[int, int, int, int, str]] = []
+    for sh, sm, eh, em, modality in windows:
+        pieces = [(sh * 60 + sm, eh * 60 + em)]
+        for cs, ce in cuts:
+            nxt = []
+            for ps, pe in pieces:
+                if ce <= ps or cs >= pe:
+                    nxt.append((ps, pe))
+                    continue
+                if ps < cs:
+                    nxt.append((ps, cs))
+                if ce < pe:
+                    nxt.append((ce, pe))
+            pieces = nxt
+        result.extend((ps // 60, ps % 60, pe // 60, pe % 60, modality) for ps, pe in pieces)
+    return result
+
+
 def grid_violation(doctor: str, start: datetime, slot_minutes: int) -> str | None:
     """Confere `start` (já em Recife) contra a grade do médico.
 
