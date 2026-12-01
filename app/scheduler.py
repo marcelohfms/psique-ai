@@ -128,6 +128,9 @@ class Job:
     module: str  # scripts.<module>
     schedule: Every | At
     env: tuple[str, ...] = field(default_factory=tuple)
+    # Flag opt-in: se definida, o job só roda quando a variável tem valor claramente
+    # verdadeiro. Desligado = pulado em silêncio (não é erro de env).
+    enabled_by: str | None = None
 
 
 # Espelho dos workflows de .github/workflows (mesmo horário, mesmas variáveis).
@@ -168,10 +171,10 @@ JOBS: tuple[Job, ...] = (
         _SUPABASE + _SMTP),
     # Feriados viram linhas em schedule_overrides + eventos "🔒 Bloqueado" no Calendar.
     # Idempotente (não duplica), então a janela de tolerância é larga.
-    # Desligado por padrão: só roda com HOLIDAYS_MATERIALIZE_ENABLED definida (ex. "1"),
+    # Desligado por padrão: só roda com HOLIDAYS_MATERIALIZE_ENABLED=1/true/yes/on (pulado em silêncio),
     # para o merge não escrever nas agendas reais no primeiro ciclo das 3h.
     Job("materialize_holiday_blocks", "materialize_holiday_blocks", At(3, grace_hours=12),
-        _SUPABASE + _GOOGLE + ("HOLIDAYS_MATERIALIZE_ENABLED",)),
+        _SUPABASE + _GOOGLE, enabled_by="HOLIDAYS_MATERIALIZE_ENABLED"),
     Job("update_patient_ages", "update_patient_ages", At(0, monthday=1, grace_hours=12),
         _SUPABASE),
     # Rede de segurança: acha comprovante que sumiu na ingestão (webhook da Meta que
@@ -186,6 +189,16 @@ JOBS: tuple[Job, ...] = (
     Job("notify_guilherme_duracao", "notify_guilherme_duracao_16nov", Every(30),
         _SUPABASE + _CHATWOOT),
 )
+
+
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def is_enabled(job: Job, environ=None) -> bool:
+    if job.enabled_by is None:
+        return True
+    environ = os.environ if environ is None else environ
+    return (environ.get(job.enabled_by) or "").strip().lower() in _TRUTHY
 
 
 def missing_env(job: Job, environ=None) -> list[str]:
@@ -228,7 +241,7 @@ class Scheduler:
     async def tick(self, now: datetime) -> None:
         """Enfileira as rotinas que venceram."""
         for job in self.jobs:
-            if job.name in self._pending:
+            if job.name in self._pending or not is_enabled(job):
                 continue
             slot = is_due(job, now, self.last_slot.get(job.name))
             if slot is None:

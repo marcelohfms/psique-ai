@@ -261,9 +261,32 @@ def test_reconcile_job_registered_with_env():
         assert var in env, var
 
 
-def test_holiday_materialize_gated_by_env():
-    from app.scheduler import JOBS
+def test_holiday_job_uses_enabled_flag():
+    from app.scheduler import JOBS, is_enabled
     job = next(j for j in JOBS if j.name == "materialize_holiday_blocks")
-    base = {k: "x" for k in job.env if k != "HOLIDAYS_MATERIALIZE_ENABLED"}
-    assert missing_env(job, base) == ["HOLIDAYS_MATERIALIZE_ENABLED"]
-    assert missing_env(job, {**base, "HOLIDAYS_MATERIALIZE_ENABLED": "1"}) == []
+    assert job.enabled_by == "HOLIDAYS_MATERIALIZE_ENABLED"
+    assert "HOLIDAYS_MATERIALIZE_ENABLED" not in job.env
+    for v in (None, "", "0", "false", "no", "off"):
+        assert not is_enabled(job, {} if v is None else {job.enabled_by: v})
+    for v in ("1", "true", "TRUE", " Yes ", "on"):
+        assert is_enabled(job, {job.enabled_by: v})
+
+
+async def test_disabled_job_skipped_silently(monkeypatch):
+    job = Job("x", "x", Every(10), (), enabled_by="ZZ_FLAG")
+    for v in (None, "", "0"):
+        monkeypatch.delenv("ZZ_FLAG", raising=False)
+        if v is not None:
+            monkeypatch.setenv("ZZ_FLAG", v)
+        claim = AsyncMock(return_value=True)
+        s = _scheduler((job,), claim=claim)
+        await s.tick(_t(13, 9))
+        assert not s._queue and "x" not in s.last_slot
+        claim.assert_not_awaited()
+        s._log_event.assert_not_awaited()
+    await s.boot()
+    assert s._log_event.await_args.args[1]["missing_env"] == {}
+    monkeypatch.setenv("ZZ_FLAG", "true")
+    s = _scheduler((job,), claim=AsyncMock(return_value=True))
+    await s.tick(_t(13, 9))
+    assert len(s._queue) == 1
