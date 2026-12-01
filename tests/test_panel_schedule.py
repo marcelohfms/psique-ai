@@ -24,15 +24,20 @@ def _event(summary, hour, eid="x"):
     }
 
 
-async def _block(body, events=None, cancel=None):
+async def _block(body, events=None, cancel=None, existing=None):
+    update = AsyncMock()
     create = MagicMock(side_effect=[f"ev{i}" for i in range(100)])
     add = AsyncMock(side_effect=[f"row{i}" for i in range(100)])
     with patch.object(ps, "_service", return_value=MagicMock()), \
          patch.object(ps, "_day_events", return_value=events or []), \
          patch.object(ps, "_create_event", create), \
          patch.object(ps, "_cancel_event", cancel or MagicMock()), \
-         patch.object(ps.so, "add_row", add):
+         patch.object(ps.so, "add_row", add), \
+         patch.object(ps.so, "update_row", update), \
+         patch.object(ps.so, "get_panel_row", AsyncMock(return_value=existing)), \
+         patch.object(ps.so, "refresh_cache", AsyncMock()) as refresh:
         res = await ps.handle_block(body)
+    ps._last = {"update": update, "refresh": refresh}
     return res, create, add
 
 
@@ -91,8 +96,9 @@ async def test_unblock_deletes_row_and_events():
     cancel = MagicMock()
     with patch.object(ps, "_service", return_value=MagicMock()), \
          patch.object(ps, "_cancel_event", cancel), \
+         patch.object(ps, "_day_events", return_value=[]), \
          patch.object(ps.so, "delete_row", AsyncMock(
-             return_value={"doctor_key": "julio", "calendar_event_ids": ["a", "b"]})):
+             return_value={"doctor_key": "julio", "date": MON, "calendar_event_ids": ["a", "b"]})):
         status, out = await ps.handle_unblock({"id": "row1"})
     assert status == 200 and out == {"ok": True}
     assert [c.args[2] for c in cancel.call_args_list] == ["a", "b"]
@@ -120,3 +126,91 @@ async def test_reopen_holiday_writes_grade_windows():
     create.assert_not_called()
     # só o "🔒 Bloqueado" é apagado, nunca a consulta
     assert [c.args[2] for c in cancel.call_args_list] == ["b1"]
+
+
+@pytest.mark.asyncio
+async def test_block_morning_then_afternoon_same_day_keeps_one_row():
+    # já existe linha panel com a manhã bloqueada (sobra só a tarde)
+    afternoon = [(14, 0, 18, 0, "escolha")]
+    so._CACHE["julio"] = {MON: [("panel", afternoon)]}
+    existing = {"id": "r1", "note": "manhã", "calendar_event_ids": ["old"], "windows": [list(w) for w in afternoon]}
+    (status, out), create, add = await _block(
+        {"doctor": "julio", "date_from": MON, "date_to": MON, "scope": "afternoon"}, existing=existing)
+    add.assert_not_called()
+    update = ps._last["update"]
+    args = update.call_args
+    assert args.args[0] == "r1" and args.args[1] == []
+    assert args.args[2] == "manhã; tarde"
+    assert args.args[3][0] == "old" and len(args.args[3]) == 5  # old + 14,15,16,17
+    assert create.call_count == 4  # só a tarde: a manhã já estava bloqueada
+    ps._last["refresh"].assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_block_hours_already_blocked_are_not_valid():
+    so._CACHE["julio"] = {MON: [("panel", [(14, 0, 18, 0, "escolha")])]}
+    with pytest.raises(PanelInputError):
+        await ps.handle_block({"doctor": "julio", "date_from": MON, "date_to": MON,
+                               "scope": "hours", "hours": [10]})
+
+
+@pytest.mark.asyncio
+async def test_block_non_numeric_hours_is_input_error():
+    with pytest.raises(PanelInputError):
+        await ps.handle_block({"doctor": "julio", "date_from": MON, "date_to": MON,
+                               "scope": "hours", "hours": ["abc"]})
+
+
+@pytest.mark.asyncio
+async def test_block_range_refreshes_cache_once():
+    (status, out), create, add = await _block(
+        {"doctor": "julio", "date_from": "2026-12-07", "date_to": "2026-12-11", "scope": "full_day"})
+    ps._last["refresh"].assert_awaited_once()
+    assert all(c.kwargs["refresh"] is False for c in add.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_block_partial_failure_reports_saved_days():
+    from app.panel_booking import BookingError
+    add = AsyncMock(side_effect=["r0", RuntimeError("boom")])
+    with patch.object(ps, "_service", return_value=MagicMock()), \
+         patch.object(ps, "_day_events", return_value=[]), \
+         patch.object(ps, "_create_event", MagicMock(return_value="e")), \
+         patch.object(ps.so, "add_row", add), \
+         patch.object(ps.so, "get_panel_row", AsyncMock(return_value=None)), \
+         patch.object(ps.so, "refresh_cache", AsyncMock()):
+        with pytest.raises(BookingError) as exc:
+            await ps.handle_block({"doctor": "julio", "date_from": "2026-12-07",
+                                   "date_to": "2026-12-09", "scope": "full_day"})
+    assert "2026-12-07" in str(exc.value)
+
+
+def _fake_service(items):
+    """Calendar falso: events().list().execute() devolve `items` (lista mutável),
+    exercitando o _day_events de verdade."""
+    service = MagicMock()
+    service.events.return_value.list.return_value.execute.side_effect = lambda: {"items": list(items)}
+    return service
+
+
+@pytest.mark.asyncio
+async def test_unblock_on_holiday_sweeps_by_listing_and_restores_holiday_events():
+    # após apagar a linha reopen, só o feriado (janelas []) vale de novo
+    so._CACHE["julio"] = {MON: [("holiday", [])]}
+    items = [_event(ps.BLOCK_SUMMARY, 9, "b1"), _event("Consulta - X", 10, "c1")]
+
+    def cancel(service, cal, eid):
+        items[:] = [e for e in items if e["id"] != eid]
+
+    create = MagicMock(side_effect=[f"n{i}" for i in range(20)])
+    with patch.object(ps, "_service", return_value=_fake_service(items)), \
+         patch.object(ps, "_cancel_event", side_effect=cancel) as canc, \
+         patch.object(ps, "_create_event", create), \
+         patch.object(ps.so, "delete_row", AsyncMock(return_value={
+             "doctor_key": "julio", "date": MON, "note": "atende no feriado", "calendar_event_ids": []})):
+        status, out = await ps.handle_unblock({"id": "row1"})
+    assert out == {"ok": True}
+    # apagou o 🔒 listando o dia, nunca a consulta
+    assert [c.args[2] for c in canc.call_args_list] == ["b1"]
+    # recriou os 🔒 do feriado nas horas da grade, menos a da consulta (10h)
+    assert create.call_count == 6  # 9,11,14,15,16,17

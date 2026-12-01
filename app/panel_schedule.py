@@ -42,8 +42,8 @@ def _grade_windows(doctor: str, d: date) -> list:
 
 
 def _base_windows(doctor: str, d: date) -> list:
-    """Janelas do dia sem olhar o painel: feriado/código, depois dicionário, depois grade."""
-    wins = so.effective_override_excluding_panel(doctor, d.isoformat())
+    """Janelas efetivas do dia (painel incluído), depois dicionário, depois grade."""
+    wins = so.effective_override(doctor, d.isoformat())
     if wins is None:
         wins = SCHEDULE_EXCEPTIONS.get(doctor, {}).get(d.isoformat())
     if wins is None:
@@ -146,7 +146,10 @@ async def handle_block(body: dict) -> tuple[int, dict]:
         raise PanelInputError("período longo demais")
     scope = body.get("scope")
     reopen = bool(body.get("reopen_holiday"))
-    hours = [int(h) for h in (body.get("hours") or [])]
+    try:
+        hours = [int(h) for h in (body.get("hours") or [])]
+    except (TypeError, ValueError):
+        raise PanelInputError("horários inválidos")
     if not reopen:
         if scope not in _SCOPES:
             raise PanelInputError("alcance inválido")
@@ -161,24 +164,58 @@ async def handle_block(body: dict) -> tuple[int, dict]:
     calendar_id = CALENDAR_IDS[doctor]
     created_by = body.get("created_by") or body.get("user") or "painel"
     service = await asyncio.to_thread(_service)
-    blocks, skipped = [], []
+    blocks, skipped, saved = [], [], []
     d = d_from
-    while d <= d_to:
-        base = _base_windows(doctor, d)
-        windows = _grade_windows(doctor, d) if reopen else subtract_windows(base, scope, hours)
-        try:
-            ids, skip = await asyncio.to_thread(_apply_day, service, calendar_id, doctor, d, windows, base, reopen)
-        except Exception as exc:
-            _logger.exception("painel: falha no Calendar ao bloquear %s %s", doctor, d)
-            raise BookingError("Não consegui atualizar o Calendar. Confira a agenda antes de tentar de novo.") from exc
-        row_id = await so.add_row(
-            doctor_key=doctor, d=d, windows=windows, source="panel",
-            note=_note(scope, hours, reopen), calendar_event_ids=ids, created_by=created_by,
-        )
-        blocks.append({"id": row_id, "date": d.isoformat(), "windows": [list(w) for w in windows]})
-        skipped.extend({"date": d.isoformat(), "hour": h} for h in skip)
-        d += timedelta(days=1)
+    try:
+        while d <= d_to:
+            base = _base_windows(doctor, d)
+            windows = _grade_windows(doctor, d) if reopen else subtract_windows(base, scope, hours)
+            ids, skip = await asyncio.to_thread(
+                _apply_day, service, calendar_id, doctor, d, windows, base, reopen)
+            note = _note(scope, hours, reopen)
+            existing = await so.get_panel_row(doctor, d)
+            if existing:
+                row_id = existing["id"]
+                old_note = existing.get("note") or ""
+                await so.update_row(
+                    row_id, windows,
+                    f"{old_note}; {note}" if old_note and old_note != note else note,
+                    list(existing.get("calendar_event_ids") or []) + ids,
+                    refresh=False,
+                )
+            else:
+                row_id = await so.add_row(
+                    doctor_key=doctor, d=d, windows=windows, source="panel",
+                    note=note, calendar_event_ids=ids, created_by=created_by, refresh=False,
+                )
+            saved.append(d.isoformat())
+            blocks.append({"id": row_id, "date": d.isoformat(), "windows": [list(w) for w in windows]})
+            skipped.extend({"date": d.isoformat(), "hour": h} for h in skip)
+            d += timedelta(days=1)
+    except Exception as exc:
+        _logger.exception("painel: falha ao bloquear %s %s", doctor, d)
+        done = ", ".join(saved) if saved else "nenhum"
+        raise BookingError(
+            f"Não consegui concluir o bloqueio em {d.isoformat()}. "
+            f"Dias já gravados: {done}. Confira a agenda antes de tentar de novo."
+        ) from exc
+    finally:
+        await so.refresh_cache()
     return 200, {"ok": True, "blocks": blocks, "skipped": skipped}
+
+
+def _sweep_blocks(service, calendar_id: str, d: date) -> None:
+    for e in _day_events(service, calendar_id, d):
+        if e.get("summary") == BLOCK_SUMMARY:
+            _cancel_event(service, calendar_id, e["id"])
+
+
+def _restore_blocks(service, calendar_id: str, doctor: str, d: date) -> None:
+    """Depois de liberar: apaga os 🔒 do dia (listando) e recria os que a regra vigente
+    (feriado/código) ainda exige, para o Calendar e a Eva dizerem a mesma coisa."""
+    _sweep_blocks(service, calendar_id, d)
+    windows = _base_windows(doctor, d)
+    _apply_day(service, calendar_id, doctor, d, windows, _grade_windows(doctor, d), False)
 
 
 async def handle_unblock(body: dict) -> tuple[int, dict]:
@@ -188,14 +225,16 @@ async def handle_unblock(body: dict) -> tuple[int, dict]:
     row = await so.delete_row(str(row_id))
     if row is None:
         raise PanelInputError("bloqueio não encontrado")
-    ids = row.get("calendar_event_ids") or []
     doctor = row.get("doctor_key")
-    if ids and doctor in CALENDAR_IDS:
+    if doctor in CALENDAR_IDS:
+        calendar_id = CALENDAR_IDS[doctor]
         service = await asyncio.to_thread(_service)
-        for event_id in ids:
+        for event_id in row.get("calendar_event_ids") or []:
             try:
-                await asyncio.to_thread(_cancel_event, service, CALENDAR_IDS[doctor], event_id)
+                await asyncio.to_thread(_cancel_event, service, calendar_id, event_id)
             except Exception:
                 # evento já apagado à mão não pode travar a liberação
                 _logger.warning("painel: não apaguei o evento %s (já removido?)", event_id)
+        d = _parse_date(row.get("date"))
+        await asyncio.to_thread(_restore_blocks, service, calendar_id, doctor, d)
     return 200, {"ok": True}

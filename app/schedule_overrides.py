@@ -80,6 +80,7 @@ async def add_row(
     note: str,
     calendar_event_ids: list[str] | None,
     created_by: str,
+    refresh: bool = True,
 ) -> str:
     client = await get_supabase()
     resp = await client.table(_TABLE).insert({
@@ -91,8 +92,37 @@ async def add_row(
         "calendar_event_ids": calendar_event_ids or [],
         "created_by": created_by,
     }).execute()
-    await refresh_cache()
+    if refresh:
+        await refresh_cache()
     return resp.data[0]["id"]
+
+
+async def get_panel_row(doctor_key: str, d: date) -> dict | None:
+    """Linha `panel` do médico na data (no máximo uma), direto do banco."""
+    client = await get_supabase()
+    resp = await (
+        client.table(_TABLE).select("*")
+        .eq("doctor_key", doctor_key).eq("date", d.isoformat()).eq("source", "panel")
+        .limit(1).execute()
+    )
+    return resp.data[0] if resp.data else None
+
+
+async def update_row(
+    row_id: str,
+    windows: list[Window],
+    note: str,
+    calendar_event_ids: list[str],
+    refresh: bool = True,
+) -> None:
+    client = await get_supabase()
+    await client.table(_TABLE).update({
+        "windows": [list(w) for w in windows],
+        "note": note,
+        "calendar_event_ids": calendar_event_ids,
+    }).eq("id", row_id).execute()
+    if refresh:
+        await refresh_cache()
 
 
 async def delete_row(row_id: str) -> dict | None:
