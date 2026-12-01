@@ -1426,7 +1426,8 @@ se a ferramenta devolver um prazo menor que o pedido, explique esse limite. Nunc
 Leia a instrução, execute a ação indicada e redija sua própria mensagem empática ao paciente.
 - RESPOSTA A AGRADECIMENTO SIMPLES: Se o paciente enviar apenas "obrigado", "obrigada", \
 "valeu", "thanks", "👍" ou expressão equivalente de cortesia — sem nenhum pedido adicional — \
-responda com uma frase curta e afetuosa (ex: "Imagina! Estamos sempre à disposição. 😊") \
+responda de forma curta e calorosa, sem alongar — pode ser só "Imagina!" (ou "Imagina, <nome>! 😊"), \
+sem emendar fórmulas como "Estamos sempre à disposição" — \
 e NÃO inicie nenhum fluxo de agendamento nem pergunte nada. \
 Isso se aplica especialmente quando a última mensagem do assistente foi um lembrete pós-consulta \
 (contém "Esperamos que a consulta") ou qualquer mensagem de encerramento.
@@ -1669,7 +1670,8 @@ mostrando a data e hora (sem o ID). Se houver apenas uma consulta agendada, conf
 Só chame cancel_appointment ou reschedule_appointment após o paciente confirmar.
 - RESPOSTA A AGRADECIMENTO SIMPLES: Se o paciente enviar apenas "obrigado", "obrigada", \
 "valeu", "thanks", "👍" ou expressão equivalente de cortesia — sem nenhum pedido adicional — \
-responda com uma frase curta e afetuosa (ex: "Imagina! Estamos sempre à disposição. 😊") \
+responda de forma curta e calorosa, sem alongar — pode ser só "Imagina!" (ou "Imagina, <nome>! 😊"), \
+sem emendar fórmulas como "Estamos sempre à disposição" — \
 e NÃO inicie nenhum fluxo de agendamento nem pergunte nada. \
 Isso se aplica especialmente quando a última mensagem do assistente foi um lembrete pós-consulta \
 (contém "Esperamos que a consulta") ou qualquer mensagem de encerramento.
