@@ -97,15 +97,20 @@ async def add_row(
     return resp.data[0]["id"]
 
 
-async def get_panel_row(doctor_key: str, d: date) -> dict | None:
-    """Linha `panel` do médico na data (no máximo uma), direto do banco."""
+async def get_row(doctor_key: str, d: date, source: str) -> dict | None:
+    """Linha da fonte dada do médico na data (no máximo uma), direto do banco."""
     client = await get_supabase()
     resp = await (
         client.table(_TABLE).select("*")
-        .eq("doctor_key", doctor_key).eq("date", d.isoformat()).eq("source", "panel")
+        .eq("doctor_key", doctor_key).eq("date", d.isoformat()).eq("source", source)
         .limit(1).execute()
     )
     return resp.data[0] if resp.data else None
+
+
+async def get_panel_row(doctor_key: str, d: date) -> dict | None:
+    """Linha `panel` do médico na data (no máximo uma), direto do banco."""
+    return await get_row(doctor_key, d, "panel")
 
 
 async def update_row(
