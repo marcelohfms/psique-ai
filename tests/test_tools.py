@@ -9420,6 +9420,47 @@ async def test_confirm_empty_override_single_patient_not_blocked():
     mock_create.assert_called_once()
 
 
+def test_first_name_match_unique_first_name_but_not_multiword_prefix():
+    """Relaxamento seguro do guard: só o PRIMEIRO nome (token único) casa, e só
+    quando singulariza UM paciente. Prefixo de várias palavras continua sem casar
+    (preserva o caso Helder pai x filho Júnior)."""
+    from app.graph.tools import _first_name_match
+    jonas = {"patient_name": "Jonas Leonardo da Silva Bezerra"}
+    son = {"patient_name": "Helder Siqueira Maciel Júnior"}
+    # primeiro nome único casa (sem acento/caixa)
+    assert _first_name_match([jonas], "Jonas") == jonas
+    assert _first_name_match([jonas], "jonas") == jonas
+    # prefixo de VÁRIAS palavras NÃO casa — é outra pessoa (pai), não uma abreviação
+    assert _first_name_match([son], "Helder Siqueira Maciel") is None
+    # ambíguo: dois pacientes com o mesmo primeiro nome → desiste
+    a = {"patient_name": "Ana Paula Souza"}
+    b = {"patient_name": "Ana Beatriz Lima"}
+    assert _first_name_match([a, b], "Ana") is None
+    # não olha o nome do contato/responsável (campo "name"), só o do paciente
+    contato = {"patient_name": "Jonas Leonardo da Silva Bezerra",
+               "name": "Maria José Joelma da Silva Bezerra"}
+    assert _first_name_match([contato], "Maria") is None
+
+
+@pytest.mark.asyncio
+async def test_confirm_does_not_block_when_override_is_unique_first_name():
+    """Override só com o primeiro nome deve agendar quando singulariza UM paciente
+    do número. Caso Jonas (5581999787152, 01/12/2026): a Eva mandou 'Jonas' e a
+    ficha é 'Jonas Leonardo da Silva Bezerra'; o guard exigia nome completo e
+    transferia pra atendente sem necessidade."""
+    jonas = {"id": "jonas-id", "patient_name": "Jonas Leonardo da Silva Bezerra"}
+    with patch("app.graph.tools.get_users_by_phone", new_callable=AsyncMock, return_value=[jonas]), \
+         patch("app.graph.tools._get_doctor_calendar_id", new_callable=AsyncMock, return_value="cal"), \
+         patch("app.google_calendar.create_event", new_callable=AsyncMock, return_value="evt") as mock_create, \
+         patch("app.graph.tools._resolve_patient_for_booking", new_callable=AsyncMock, return_value=jonas), \
+         patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=_make_supabase_client()):
+        out = await _confirm_tool_t1.coroutine(
+            "2026-12-02T11:00:00", 60, _make_state(preferred_doctor="bruna"),
+            CONFIG, patient_name_override="Jonas")
+    assert "register_managed_patient" not in out
+    mock_create.assert_called_once()
+
+
 # ── register_managed_patient ──────────────────────────────────────────────────
 
 @pytest.mark.asyncio
