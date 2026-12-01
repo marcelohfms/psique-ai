@@ -62,6 +62,12 @@ def effective_override(doctor_key: str, date_str: str) -> list[Window] | None:
     return _pick(entries)
 
 
+def effective_override_excluding_panel(doctor_key: str, date_str: str) -> list[Window] | None:
+    """Como effective_override, mas ignora as linhas do painel (camada feriado/código)."""
+    entries = [e for e in _CACHE.get(doctor_key, {}).get(date_str, []) if e[0] != "panel"]
+    return _pick(entries) if entries else None
+
+
 def effective_overrides(doctor_key: str) -> dict[str, list[Window]]:
     return {d: _pick(e) for d, e in _CACHE.get(doctor_key, {}).items() if e}
 

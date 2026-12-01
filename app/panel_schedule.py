@@ -1,0 +1,201 @@
+"""Bloquear e liberar agenda pelo painel (endpoints /admin/panel/schedule/*).
+
+Cada bloqueio vira uma linha `panel` em schedule_overrides (o que a Eva lê) mais
+eventos "🔒 Bloqueado" no Google Calendar do médico. Nunca cria evento em horário
+que já tem consulta: esses horários voltam em `skipped`.
+"""
+import asyncio
+import logging
+from datetime import date, datetime, timedelta
+
+from app import schedule_overrides as so
+from app.google_calendar import (
+    SCHEDULE_EXCEPTIONS,
+    TIMEZONE,
+    TZ,
+    _cancel_event,
+    _create_event,
+    _credentials,
+    _get_doctor_schedule,
+    subtract_windows,
+)
+from app.panel_booking import BookingError, PanelInputError
+
+_logger = logging.getLogger(__name__)
+
+BLOCK_SUMMARY = "🔒 Bloqueado"
+CALENDAR_IDS = {
+    "julio": "dr.juliogouveia@gmail.com",
+    "bruna": "brunalima.psiquiatra@gmail.com",
+}
+_SCOPES = {"full_day", "morning", "afternoon", "hours"}
+_MAX_DAYS = 366
+
+
+def _service():
+    from googleapiclient.discovery import build
+    return build("calendar", "v3", credentials=_credentials())
+
+
+def _grade_windows(doctor: str, d: date) -> list:
+    return list(_get_doctor_schedule(doctor, d).get(d.weekday(), []))
+
+
+def _base_windows(doctor: str, d: date) -> list:
+    """Janelas do dia sem olhar o painel: feriado/código, depois dicionário, depois grade."""
+    wins = so.effective_override_excluding_panel(doctor, d.isoformat())
+    if wins is None:
+        wins = SCHEDULE_EXCEPTIONS.get(doctor, {}).get(d.isoformat())
+    if wins is None:
+        wins = _grade_windows(doctor, d)
+    return list(wins)
+
+
+def _hours_of(windows) -> set[int]:
+    hrs: set[int] = set()
+    for sh, sm, eh, em, _m in windows:
+        hrs.update(range(sh, eh + (1 if em else 0)))
+    return hrs
+
+
+def _day_events(service, calendar_id: str, d: date) -> list[dict]:
+    start = datetime(d.year, d.month, d.day, tzinfo=TZ)
+    result = service.events().list(
+        calendarId=calendar_id,
+        timeMin=start.isoformat(),
+        timeMax=(start + timedelta(days=1)).isoformat(),
+        singleEvents=True,
+        orderBy="startTime",
+    ).execute()
+    return [e for e in result.get("items", []) if e.get("status") != "cancelled"]
+
+
+def _event_hours(e: dict, d: date) -> set[int]:
+    s, en = e.get("start", {}), e.get("end", {})
+    if "dateTime" not in s or "dateTime" not in en:
+        return set()
+    start = datetime.fromisoformat(s["dateTime"]).astimezone(TZ)
+    end = datetime.fromisoformat(en["dateTime"]).astimezone(TZ)
+    out = set()
+    for h in range(24):
+        slot = datetime(d.year, d.month, d.day, h, tzinfo=TZ)
+        if start < slot + timedelta(hours=1) and end > slot:
+            out.add(h)
+    return out
+
+
+def _block_event(d: date, hour: int) -> dict:
+    start = datetime(d.year, d.month, d.day, hour, tzinfo=TZ)
+    return {
+        "summary": BLOCK_SUMMARY,
+        "description": "Horário bloqueado pelo painel — não disponível para agendamento.",
+        "start": {"dateTime": start.isoformat(), "timeZone": TIMEZONE},
+        "end": {"dateTime": (start + timedelta(hours=1)).isoformat(), "timeZone": TIMEZONE},
+    }
+
+
+def _parse_date(raw) -> date:
+    try:
+        return date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        raise PanelInputError(f"data inválida: {raw}")
+
+
+def _note(scope: str, hours: list[int], reopen: bool) -> str:
+    if reopen:
+        return "atende no feriado"
+    if scope == "full_day":
+        return "dia inteiro"
+    if scope == "morning":
+        return "manhã"
+    if scope == "afternoon":
+        return "tarde"
+    return ", ".join(f"{h}h" for h in sorted(set(hours)))
+
+
+def _apply_day(service, calendar_id: str, doctor: str, d: date, windows: list, base: list, reopen: bool):
+    """Mexe no Calendar do dia. Devolve (ids criados, horas puladas)."""
+    events = _day_events(service, calendar_id, d)
+    if reopen:
+        for e in events:
+            if e.get("summary") == BLOCK_SUMMARY:
+                _cancel_event(service, calendar_id, e["id"])
+        return [], []
+    removed = _hours_of(base) - _hours_of(windows)
+    busy_block: set[int] = set()
+    busy_consult: set[int] = set()
+    for e in events:
+        (busy_block if e.get("summary") == BLOCK_SUMMARY else busy_consult).update(_event_hours(e, d))
+    ids, skipped = [], []
+    for h in sorted(removed):
+        if h in busy_consult:
+            skipped.append(h)
+        elif h not in busy_block:
+            ids.append(_create_event(service, calendar_id, _block_event(d, h)))
+    return ids, skipped
+
+
+async def handle_block(body: dict) -> tuple[int, dict]:
+    doctor = body.get("doctor")
+    if doctor not in CALENDAR_IDS:
+        raise PanelInputError("médico inválido")
+    d_from, d_to = _parse_date(body.get("date_from")), _parse_date(body.get("date_to"))
+    if d_to < d_from:
+        raise PanelInputError("a data final é anterior à inicial")
+    if (d_to - d_from).days >= _MAX_DAYS:
+        raise PanelInputError("período longo demais")
+    scope = body.get("scope")
+    reopen = bool(body.get("reopen_holiday"))
+    hours = [int(h) for h in (body.get("hours") or [])]
+    if not reopen:
+        if scope not in _SCOPES:
+            raise PanelInputError("alcance inválido")
+        if scope == "hours":
+            if d_from != d_to:
+                raise PanelInputError("bloqueio por horas vale para um dia só")
+            valid = _hours_of(_base_windows(doctor, d_from))
+            if not hours or not set(hours) & valid:
+                raise PanelInputError("nenhum dos horários existe na grade desse dia")
+            hours = [h for h in hours if h in valid]
+
+    calendar_id = CALENDAR_IDS[doctor]
+    created_by = body.get("created_by") or body.get("user") or "painel"
+    service = await asyncio.to_thread(_service)
+    blocks, skipped = [], []
+    d = d_from
+    while d <= d_to:
+        base = _base_windows(doctor, d)
+        windows = _grade_windows(doctor, d) if reopen else subtract_windows(base, scope, hours)
+        try:
+            ids, skip = await asyncio.to_thread(_apply_day, service, calendar_id, doctor, d, windows, base, reopen)
+        except Exception as exc:
+            _logger.exception("painel: falha no Calendar ao bloquear %s %s", doctor, d)
+            raise BookingError("Não consegui atualizar o Calendar. Confira a agenda antes de tentar de novo.") from exc
+        row_id = await so.add_row(
+            doctor_key=doctor, d=d, windows=windows, source="panel",
+            note=_note(scope, hours, reopen), calendar_event_ids=ids, created_by=created_by,
+        )
+        blocks.append({"id": row_id, "date": d.isoformat(), "windows": [list(w) for w in windows]})
+        skipped.extend({"date": d.isoformat(), "hour": h} for h in skip)
+        d += timedelta(days=1)
+    return 200, {"ok": True, "blocks": blocks, "skipped": skipped}
+
+
+async def handle_unblock(body: dict) -> tuple[int, dict]:
+    row_id = body.get("id")
+    if not row_id:
+        raise PanelInputError("informe o id do bloqueio")
+    row = await so.delete_row(str(row_id))
+    if row is None:
+        raise PanelInputError("bloqueio não encontrado")
+    ids = row.get("calendar_event_ids") or []
+    doctor = row.get("doctor_key")
+    if ids and doctor in CALENDAR_IDS:
+        service = await asyncio.to_thread(_service)
+        for event_id in ids:
+            try:
+                await asyncio.to_thread(_cancel_event, service, CALENDAR_IDS[doctor], event_id)
+            except Exception:
+                # evento já apagado à mão não pode travar a liberação
+                _logger.warning("painel: não apaguei o evento %s (já removido?)", event_id)
+    return 200, {"ok": True}

@@ -664,6 +664,22 @@ async def admin_panel_refund_message(request: Request, x_admin_secret: str | Non
     return await _run_panel(panel_booking.send_refund_message, request)
 
 
+@app.post("/admin/panel/schedule/block")
+async def admin_panel_schedule_block(request: Request, x_admin_secret: str | None = Header(default=None)):
+    """Bloqueio de agenda feito pela atendente. Ver app/panel_schedule.py."""
+    _check_admin_secret(x_admin_secret)
+    from app import panel_schedule
+    return await _run_panel(panel_schedule.handle_block, request)
+
+
+@app.post("/admin/panel/schedule/unblock")
+async def admin_panel_schedule_unblock(request: Request, x_admin_secret: str | None = Header(default=None)):
+    """Liberação de um bloqueio do painel. Ver app/panel_schedule.py."""
+    _check_admin_secret(x_admin_secret)
+    from app import panel_schedule
+    return await _run_panel(panel_schedule.handle_unblock, request)
+
+
 @app.post("/admin/panel/appointments/edit")
 async def admin_panel_appointments_edit(request: Request, x_admin_secret: str | None = Header(default=None)):
     """Alteração de consulta pelo painel. Ver app/panel_appointments.py."""
