@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  body { overflow: auto !important; height: auto !important; }
+  .ag-wrap { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; color: #2d1f42; }
+  .ag-card { background: #fff; border: 1px solid #e8daf5; border-radius: 8px; padding: 16px; margin-bottom: 20px; }
+  .ag-card h2 { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+  .ag-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+  .ag-field { display: flex; flex-direction: column; font-size: 13px; gap: 4px; }
+  .ag-field input, .ag-field select { border: 1px solid #e8daf5; border-radius: 6px; padding: 6px 8px; font-size: 14px; }
+  .ag-btn { background: #6d5b8f; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
+  .ag-btn.sec { background: #f3f0f8; color: #4a3a5c; padding: 4px 10px; font-size: 13px; }
+  .ag-btn:disabled { opacity: .5; cursor: default; }
+  .ag-list { list-style: none; padding: 0; margin: 0; }
+  .ag-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid #f1ecf7; font-size: 14px; flex-wrap: wrap; }
+  .ag-muted { color: #7b6d8d; font-size: 13px; }
+  .ag-msg { margin-top: 10px; font-size: 14px; }
+  .ag-msg.err { color: #b42318; }
+  .ag-msg.ok { color: #067647; }
+  .ag-hours { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ag-hours label { font-size: 13px; display: flex; gap: 4px; align-items: center; }
+  .ag-back { font-size: 14px; color: #6d5b8f; text-decoration: none; display: inline-block; margin-bottom: 12px; }
+</style>
+<div class="ag-wrap">
+  <a href="/" class="ag-back">&lsaquo; Conversas</a>
+  <h1 style="font-size:20px;font-weight:600;margin-bottom:16px;">Bloqueio de agenda</h1>
+
+  <div class="ag-card">
+    <h2>Bloquear horários</h2>
+    <div class="ag-row">
+      <label class="ag-field">Médico
+        <select id="f-doctor">
+          {% for key, label in medicos.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="ag-field">De <input type="date" id="f-from" /></label>
+      <label class="ag-field">Até <input type="date" id="f-to" /></label>
+      <label class="ag-field">Alcance
+        <select id="f-scope">
+          <option value="full_day">Dia inteiro</option>
+          <option value="morning">Só manhã</option>
+          <option value="afternoon">Só tarde</option>
+          <option value="hours">Horários específicos</option>
+        </select>
+      </label>
+    </div>
+    <div class="ag-field" id="hours-box" style="display:none;">
+      Horários (vale para um dia só)
+      <div class="ag-hours">
+        {% for h in range(7, 21) %}
+        <label><input type="checkbox" class="f-hour" value="{{ h }}" /> {{ '%02d' % h }}h</label>
+        {% endfor %}
+      </div>
+    </div>
+    <div style="margin-top:12px;">
+      <button class="ag-btn" id="btn-block">Bloquear</button>
+    </div>
+    <div class="ag-msg" id="msg-block"></div>
+  </div>
+
+  <div class="ag-card">
+    <h2>Bloqueios da atendente</h2>
+    {% if bloqueios %}
+    <ul class="ag-list">
+      {% for b in bloqueios %}
+      <li>
+        <span><strong>{{ b.date_br }}</strong> &middot; {{ b.doctor_label }} <span class="ag-muted">{{ b.note or '' }}</span></span>
+        <button class="ag-btn sec" data-unblock="{{ b.id }}">Liberar</button>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="ag-muted">Nenhum bloqueio futuro.</p>
+    {% endif %}
+    <div class="ag-msg" id="msg-list"></div>
+  </div>
+
+  <div class="ag-card">
+    <h2>Próximos feriados</h2>
+    {% if feriados %}
+    <ul class="ag-list">
+      {% for f in feriados %}
+      <li>
+        <span><strong>{{ f.date_br }}</strong> &middot; {{ f.doctor_label }} <span class="ag-muted">{{ f.note or '' }}</span></span>
+        <button class="ag-btn sec" data-reopen-doctor="{{ f.doctor_key }}" data-reopen-date="{{ f.date }}">Reabrir</button>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="ag-muted">Nenhum feriado próximo.</p>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function setMsg(el, text, kind) { el.textContent = text; el.className = 'ag-msg ' + (kind || ''); }
+
+function syncHours() {
+  const single = $('f-from').value && $('f-from').value === $('f-to').value;
+  const opt = $('f-scope').querySelector('option[value="hours"]');
+  opt.disabled = !single;
+  if (!single && $('f-scope').value === 'hours') $('f-scope').value = 'full_day';
+  $('hours-box').style.display = $('f-scope').value === 'hours' ? '' : 'none';
+}
+['f-from', 'f-to', 'f-scope'].forEach((id) => $(id).addEventListener('change', syncHours));
+$('f-from').addEventListener('change', () => { if (!$('f-to').value) { $('f-to').value = $('f-from').value; syncHours(); } });
+syncHours();
+
+async function post(url, body) {
+  let r;
+  try {
+    r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch (e) {
+    return { ok: false, detail: 'Sem conexão com o painel. Nada foi alterado.' };
+  }
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) return { ok: false, detail: data.detail || 'Não foi possível concluir.' };
+  return { ok: true, data };
+}
+
+function skippedText(skipped) {
+  if (!skipped || !skipped.length) return '';
+  const parts = skipped.map((s) => `${s.date.split('-').reverse().join('/')} às ${String(s.hour).padStart(2, '0')}h`);
+  return ' Estes horários não foram bloqueados porque já têm consulta: ' + parts.join(', ') + '.';
+}
+
+$('btn-block').addEventListener('click', async () => {
+  const msg = $('msg-block');
+  if (!$('f-from').value || !$('f-to').value) { setMsg(msg, 'Escolha as datas De e Até.', 'err'); return; }
+  const scope = $('f-scope').value;
+  const hours = scope === 'hours' ? [...document.querySelectorAll('.f-hour:checked')].map((c) => parseInt(c.value, 10)) : [];
+  if (scope === 'hours' && !hours.length) { setMsg(msg, 'Marque ao menos um horário.', 'err'); return; }
+  $('btn-block').disabled = true;
+  setMsg(msg, 'Bloqueando...', '');
+  const res = await post('/api/agenda/block', {
+    doctor: $('f-doctor').value, date_from: $('f-from').value, date_to: $('f-to').value,
+    scope, hours, reopen_holiday: false,
+  });
+  $('btn-block').disabled = false;
+  if (!res.ok) { setMsg(msg, res.detail, 'err'); return; }
+  setMsg(msg, 'Bloqueio feito.' + skippedText(res.data.skipped), 'ok');
+  setTimeout(() => location.reload(), res.data.skipped && res.data.skipped.length ? 4000 : 800);
+});
+
+document.querySelectorAll('[data-unblock]').forEach((btn) => btn.addEventListener('click', async () => {
+  if (!confirm('Liberar este bloqueio?')) return;
+  btn.disabled = true;
+  const res = await post('/api/agenda/unblock', { id: btn.dataset.unblock });
+  if (!res.ok) { btn.disabled = false; setMsg($('msg-list'), res.detail, 'err'); return; }
+  location.reload();
+}));
+
+document.querySelectorAll('[data-reopen-doctor]').forEach((btn) => btn.addEventListener('click', async () => {
+  if (!confirm('Reabrir este feriado para este médico?')) return;
+  btn.disabled = true;
+  const d = btn.dataset.reopenDate;
+  const res = await post('/api/agenda/block', {
+    doctor: btn.dataset.reopenDoctor, date_from: d, date_to: d, scope: 'full_day', hours: [], reopen_holiday: true,
+  });
+  if (!res.ok) { btn.disabled = false; setMsg($('msg-list'), res.detail, 'err'); return; }
+  location.reload();
+}));
+</script>
+{% endblock %}

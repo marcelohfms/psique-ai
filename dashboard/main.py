@@ -219,6 +219,7 @@ templates = Jinja2Templates(directory="templates")
 
 import attendant_db
 import attendant_routes
+import eva_client
 import payments
 import return_reminders
 
@@ -451,6 +452,92 @@ async def api_alta(patient_id: str, body: AltaBody, username: str = Depends(veri
 async def api_no_show(patient_id: str, body: NoShowBody, username: str = Depends(verify_credentials)):
     client = get_supabase()
     await return_reminders.mark_no_show(client, body.appointment_id)
+    return {"ok": True}
+
+
+
+# ── Bloqueio de agenda ───────────────────────────────────────────────────────
+
+AGENDA_HORIZON_DAYS = 365
+AGENDA_DOCTORS = {"julio": "Dr. Júlio", "bruna": "Dra. Bruna"}
+
+
+class BlockBody(BaseModel):
+    doctor: str
+    date_from: date
+    date_to: date
+    scope: str = "full_day"
+    hours: list[int] | None = None
+    reopen_holiday: bool = False
+
+
+class UnblockBody(BaseModel):
+    id: str
+
+
+async def _agenda_rows(client, source: str) -> list[dict]:
+    from datetime import timedelta
+    hoje = date.today()
+    limite = hoje + timedelta(days=AGENDA_HORIZON_DAYS)
+    resp = await (
+        client.from_("schedule_overrides").select("*")
+        .eq("source", source)
+        .gte("date", hoje.isoformat()).lt("date", limite.isoformat())
+        .order("date").execute()
+    )
+    rows = resp.data or []
+    for r in rows:
+        r["doctor_label"] = AGENDA_DOCTORS.get(r.get("doctor_key"), r.get("doctor_key"))
+        try:
+            r["date_br"] = date.fromisoformat(r["date"]).strftime("%d/%m/%Y")
+        except (TypeError, ValueError):
+            r["date_br"] = r.get("date")
+    return rows
+
+
+@app.get("/agenda")
+async def agenda_page(request: Request, username: str = Depends(verify_credentials)):
+    client = get_supabase()
+    bloqueios = await _agenda_rows(client, "panel")
+    feriados = await _agenda_rows(client, "holiday")
+    return templates.TemplateResponse(request, "agenda.html", {
+        "username": username,
+        "bloqueios": bloqueios,
+        "feriados": feriados,
+        "medicos": AGENDA_DOCTORS,
+    })
+
+
+async def _agenda_forward(path: str, payload: dict) -> dict:
+    """Repassa à Eva. Qualquer falha vira erro claro: a atendente precisa saber
+    se nada foi feito ou se precisa conferir a agenda."""
+    try:
+        status_code, data = await eva_client.post(path, payload)
+    except eva_client.EvaTimeout:
+        raise HTTPException(
+            status_code=504,
+            detail="A Eva demorou a responder. Confira a agenda antes de tentar de novo.")
+    except eva_client.EvaUnavailable:
+        raise HTTPException(status_code=503, detail="A Eva não respondeu. Nada foi alterado.")
+    if status_code in (401, 403):
+        raise HTTPException(status_code=503, detail="Painel sem acesso à Eva (configuração). Nada foi alterado.")
+    if status_code != 200:
+        detail = data.get("detail") if isinstance(data, dict) else None
+        raise HTTPException(status_code=status_code, detail=detail or "A Eva não conseguiu concluir.")
+    return data
+
+
+@app.post("/api/agenda/block")
+async def api_agenda_block(body: BlockBody, username: str = Depends(verify_credentials)):
+    payload = body.model_dump(mode="json")
+    payload["created_by"] = username
+    data = await _agenda_forward("/admin/panel/schedule/block", payload)
+    return {"ok": True, "blocks": data.get("blocks", []), "skipped": data.get("skipped", [])}
+
+
+@app.post("/api/agenda/unblock")
+async def api_agenda_unblock(body: UnblockBody, username: str = Depends(verify_credentials)):
+    await _agenda_forward("/admin/panel/schedule/unblock", {"id": body.id})
     return {"ok": True}
 
 
