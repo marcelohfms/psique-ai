@@ -141,6 +141,30 @@ def _exact_patient_match(all_users: list[dict], name: str) -> dict | None:
     return None
 
 
+def _first_name_match(all_users: list[dict], name: str) -> dict | None:
+    """Ficha cujo PRIMEIRO nome casa com `name`, quando isso singulariza UM paciente.
+
+    Relaxamento seguro do guard de cadastro: quando a Eva manda só o primeiro nome
+    ('Jonas') e a ficha é 'Jonas Leonardo da Silva Bezerra', isso casa. Mas só o
+    token único (primeiro nome) casa — um prefixo de VÁRIAS palavras NÃO casa, para
+    não tratar 'Helder Siqueira Maciel' (o pai, sem ficha) como o filho 'Helder
+    Siqueira Maciel Júnior'. Ambiguidade (dois pacientes com o mesmo primeiro nome)
+    devolve None. Olha só os campos do PACIENTE (patient_name, social_name), nunca o
+    nome do contato/responsável ('name')."""
+    from app.patients import normalize_person_name
+    target = normalize_person_name(name)
+    if not target or " " in target:
+        return None
+    hits: list[dict] = []
+    for _u in all_users:
+        for _field in ("patient_name", "social_name"):
+            _full = normalize_person_name(_u.get(_field))
+            if _full and _full.split(" ")[0] == target:
+                hits.append(_u)
+                break
+    return hits[0] if len(hits) == 1 else None
+
+
 def _match_patient_by_name(all_users: list[dict], target: str) -> dict | None:
     """Match a patient record by name among a contact's patients.
 
@@ -1238,11 +1262,14 @@ async def confirm_appointment(
     # (uma ou várias), antes da rede multi-paciente. Com a leitura falha, _all_users_sn=[]
     # faria Eva tratar paciente existente como não cadastrado e o link re-vincularia a ficha
     # com is_self=False.
-    if _fetch_ok and (patient_name_override or "").strip() and _exact_patient_match(
-        _all_users_sn, patient_name_override
-    ) is None:
+    if (
+        _fetch_ok
+        and (patient_name_override or "").strip()
+        and _exact_patient_match(_all_users_sn, patient_name_override) is None
+        and _first_name_match(_all_users_sn, patient_name_override) is None
+    ):
         _logger.warning(
-            "confirm_appointment: override sem ficha exata — pedindo cadastro. phone=%s",
+            "confirm_appointment: override sem ficha exata nem primeiro nome único — pedindo cadastro. phone=%s",
             _phone_sn,
         )
         return (
