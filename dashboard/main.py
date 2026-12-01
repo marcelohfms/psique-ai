@@ -5,7 +5,8 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from secrets import compare_digest
 from threading import Lock
 
@@ -476,8 +477,7 @@ class UnblockBody(BaseModel):
 
 
 async def _agenda_rows(client, source: str) -> list[dict]:
-    from datetime import timedelta
-    hoje = date.today()
+    hoje = datetime.now(ZoneInfo("America/Recife")).date()
     limite = hoje + timedelta(days=AGENDA_HORIZON_DAYS)
     resp = await (
         client.from_("schedule_overrides").select("*")
@@ -500,6 +500,10 @@ async def agenda_page(request: Request, username: str = Depends(verify_credentia
     client = get_supabase()
     bloqueios = await _agenda_rows(client, "panel")
     feriados = await _agenda_rows(client, "holiday")
+    # Feriado já reaberto para o médico: existe linha panel na mesma data.
+    reabertos = {(b["doctor_key"], b["date"]) for b in bloqueios}
+    for f in feriados:
+        f["reaberto"] = (f["doctor_key"], f["date"]) in reabertos
     return templates.TemplateResponse(request, "agenda.html", {
         "username": username,
         "bloqueios": bloqueios,

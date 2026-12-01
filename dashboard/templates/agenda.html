@@ -82,7 +82,11 @@
       {% for f in feriados %}
       <li>
         <span><strong>{{ f.date_br }}</strong> &middot; {{ f.doctor_label }} <span class="ag-muted">{{ f.note or '' }}</span></span>
+        {% if f.reaberto %}
+        <span class="ag-muted">Reaberto (para fechar de novo, use Liberar em Bloqueios da atendente)</span>
+        {% else %}
         <button class="ag-btn sec" data-reopen-doctor="{{ f.doctor_key }}" data-reopen-date="{{ f.date }}">Reabrir</button>
+        {% endif %}
       </li>
       {% endfor %}
     </ul>
