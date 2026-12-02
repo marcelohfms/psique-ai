@@ -982,7 +982,12 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
                 _awaiting_ids = {r["patient_id"] for r in (_await_res.data or [])}
             except Exception:  # noqa: BLE001 — fail-open: segue para o menu
                 _awaiting_ids = set()
-            if len(_awaiting_ids) == 1:
+            # Se a mensagem cita, pelo nome, uma OUTRA paciente do número (não a que
+            # está aguardando confirmação), não auto-confirma: o "sim" vinha colado a
+            # um pedido sobre outra pessoa (ex.: "Sim, mas quero remarcar a consulta
+            # da Daniela"). Aí segue para o menu/fluxo normal, não sequestra o pedido.
+            _named = _match_pending_patient(all_users, _last_human)
+            if len(_awaiting_ids) == 1 and not (_named and _named["id"] not in _awaiting_ids):
                 all_users = [u for u in all_users if u["id"] in _awaiting_ids]
 
     if len(all_users) > 1:
