@@ -105,6 +105,87 @@ async def test_collect_info_node_overrides_reply_on_invalid_birth_date():
     assert "Anotei" not in sent_text  # original reply must not be sent
 
 
+async def test_collect_info_node_fills_address_from_cep():
+    """Quando o paciente manda CEP e número, a Eva consulta o CEP e grava rua,
+    bairro, cidade e estado da base oficial, mantendo o número do paciente."""
+    from app.graph.nodes import collect_info_node
+    from app.graph.schemas import CollectInfoOutput
+
+    result = CollectInfoOutput(
+        reply="Perfeito, tudo anotado!",
+        is_complete=True,
+        address_zip="50000-000", address_number="123",
+    )
+    state = {
+        "phone": PHONE,
+        "messages": [HumanMessage(content="meu CEP é 50000-000, número 123")],
+        "user_name": "Maria Silva",
+        "patient_email": "maria@example.com",
+        "birth_date": "01/01/1990",
+        "patient_age": 35,
+        "preferred_doctor": "bruna",
+        "is_patient": True,
+    }
+    official = {"address_street": "Rua X", "address_neighborhood": "Boa Viagem",
+               "address_city": "Recife", "address_state": "PE"}
+    with patch("app.graph.nodes._get_collect_llm") as mock_llm_fn, \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock), \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock), \
+         patch("app.graph.nodes.log_event", new_callable=AsyncMock), \
+         patch("app.graph.nodes.lookup_cep", new_callable=AsyncMock, return_value=official) as mock_cep, \
+         patch("app.graph.nodes.upsert_user", new_callable=AsyncMock, return_value="pid") as mock_up, \
+         patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=[]):
+        mock_llm = MagicMock()
+        mock_llm.ainvoke = AsyncMock(return_value=result)
+        mock_llm_fn.return_value = mock_llm
+        await collect_info_node(state, {})
+
+    mock_cep.assert_awaited_once()
+    payload = mock_up.call_args[0][1]
+    assert payload["address_street"] == "Rua X"
+    assert payload["address_city"] == "Recife"
+    assert payload["address_state"] == "PE"
+    assert payload["address_number"] == "123"
+    assert payload["address_zip"] == "50000-000"
+
+
+async def test_collect_info_node_address_without_cep():
+    """Sem CEP, a Eva não consulta nada e grava as partes que a LLM separou do
+    endereço por extenso; o cadastro não trava."""
+    from app.graph.nodes import collect_info_node
+    from app.graph.schemas import CollectInfoOutput
+
+    result = CollectInfoOutput(
+        reply="Qual o número da casa?",
+        is_complete=False,
+        address_raw="Rua das Flores, Centro, Recife PE",
+        address_street="Rua das Flores", address_neighborhood="Centro",
+        address_city="Recife", address_state="PE",
+    )
+    state = {
+        "phone": PHONE,
+        "messages": [HumanMessage(content="moro na Rua das Flores, Centro, Recife PE")],
+        "birth_date": None,
+    }
+    with patch("app.graph.nodes._get_collect_llm") as mock_llm_fn, \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock), \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock), \
+         patch("app.graph.nodes.log_event", new_callable=AsyncMock), \
+         patch("app.graph.nodes.lookup_cep", new_callable=AsyncMock, return_value=None) as mock_cep, \
+         patch("app.graph.nodes.upsert_user", new_callable=AsyncMock, return_value="pid") as mock_up, \
+         patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=[]):
+        mock_llm = MagicMock()
+        mock_llm.ainvoke = AsyncMock(return_value=result)
+        mock_llm_fn.return_value = mock_llm
+        await collect_info_node(state, {})
+
+    mock_cep.assert_not_awaited()
+    assert mock_up.await_count >= 1
+    payload = mock_up.call_args[0][1]
+    assert payload["address_street"] == "Rua das Flores"
+    assert payload["address_city"] == "Recife"
+
+
 async def test_collect_info_prompt_includes_current_date():
     """O prompt do cadastro precisa informar a data atual ao modelo. Sem isso o LLM
     calcula idade com um 'hoje' errado e trata adulto como menor (caso Emilly,
