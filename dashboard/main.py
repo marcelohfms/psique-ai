@@ -459,64 +459,45 @@ async def api_no_show(patient_id: str, body: NoShowBody, username: str = Depends
 
 # ── Bloqueio de agenda ───────────────────────────────────────────────────────
 
-AGENDA_HORIZON_DAYS = 365
 AGENDA_DOCTORS = {"julio": "Dr. Júlio", "bruna": "Dra. Bruna"}
 
 
+class BlockItem(BaseModel):
+    date: date
+    scope: str = "full_day"
+    hours: list[int] | None = None
+
+
 class BlockBody(BaseModel):
+    """Item único (date_from/date_to) OU lote (items)."""
     doctor: str
-    date_from: date
-    date_to: date
+    date_from: date | None = None
+    date_to: date | None = None
     scope: str = "full_day"
     hours: list[int] | None = None
     reopen_holiday: bool = False
+    items: list[BlockItem] | None = None
 
 
 class UnblockBody(BaseModel):
     id: str
 
 
-async def _agenda_rows(client, source: str) -> list[dict]:
-    hoje = datetime.now(ZoneInfo("America/Recife")).date()
-    limite = hoje + timedelta(days=AGENDA_HORIZON_DAYS)
-    resp = await (
-        client.from_("schedule_overrides").select("*")
-        .eq("source", source)
-        .gte("date", hoje.isoformat()).lt("date", limite.isoformat())
-        .order("date").execute()
-    )
-    rows = resp.data or []
-    for r in rows:
-        r["doctor_label"] = AGENDA_DOCTORS.get(r.get("doctor_key"), r.get("doctor_key"))
-        try:
-            r["date_br"] = date.fromisoformat(r["date"]).strftime("%d/%m/%Y")
-        except (TypeError, ValueError):
-            r["date_br"] = r.get("date")
-    return rows
-
-
 @app.get("/agenda")
 async def agenda_page(request: Request, username: str = Depends(verify_credentials)):
-    client = get_supabase()
-    bloqueios = await _agenda_rows(client, "panel")
-    feriados = await _agenda_rows(client, "holiday")
-    # Feriado já reaberto para o médico: existe linha panel na mesma data.
-    reabertos = {(b["doctor_key"], b["date"]) for b in bloqueios}
-    for f in feriados:
-        f["reaberto"] = (f["doctor_key"], f["date"]) in reabertos
+    hoje = datetime.now(ZoneInfo("America/Recife")).date()
     return templates.TemplateResponse(request, "agenda.html", {
         "username": username,
-        "bloqueios": bloqueios,
-        "feriados": feriados,
         "medicos": AGENDA_DOCTORS,
+        "hoje": hoje.isoformat(),
     })
 
 
-async def _agenda_forward(path: str, payload: dict) -> dict:
+async def _agenda_call(coro) -> dict | list:
     """Repassa à Eva. Qualquer falha vira erro claro: a atendente precisa saber
     se nada foi feito ou se precisa conferir a agenda."""
     try:
-        status_code, data = await eva_client.post(path, payload)
+        status_code, data = await coro
     except eva_client.EvaTimeout:
         raise HTTPException(
             status_code=504,
@@ -531,9 +512,31 @@ async def _agenda_forward(path: str, payload: dict) -> dict:
     return data
 
 
+async def _agenda_forward(path: str, payload: dict) -> dict:
+    return await _agenda_call(eva_client.post(path, payload))
+
+
+@app.get("/api/agenda/month")
+async def api_agenda_month(doctor: str, year: int, month: int, username: str = Depends(verify_credentials)):
+    return await _agenda_call(eva_client.get(
+        "/admin/panel/schedule/month", {"doctor": doctor, "year": year, "month": month}))
+
+
+@app.get("/api/agenda/week")
+async def api_agenda_week(doctor: str, start: date, username: str = Depends(verify_credentials)):
+    return await _agenda_call(eva_client.get(
+        "/admin/panel/schedule/week", {"doctor": doctor, "start": start.isoformat()}))
+
+
 @app.post("/api/agenda/block")
 async def api_agenda_block(body: BlockBody, username: str = Depends(verify_credentials)):
-    payload = body.model_dump(mode="json")
+    if body.items:
+        payload = {"doctor": body.doctor,
+                   "items": [i.model_dump(mode="json", exclude_none=True) for i in body.items]}
+    elif body.date_from and body.date_to:
+        payload = body.model_dump(mode="json", exclude={"items"})
+    else:
+        raise HTTPException(status_code=422, detail="Informe um período ou uma lista de itens.")
     payload["created_by"] = username
     data = await _agenda_forward("/admin/panel/schedule/block", payload)
     return {"ok": True, "blocks": data.get("blocks", []), "skipped": data.get("skipped", [])}

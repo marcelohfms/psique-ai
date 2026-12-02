@@ -1,170 +1,631 @@
 {% extends "base.html" %}
 {% block content %}
 <style>
+  @import url('https://fonts.googleapis.com/css2?family=Fira+Sans:wght@300;400;500;600;700&display=swap');
   body { overflow: auto !important; height: auto !important; }
-  .ag-wrap { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; color: #2d1f42; }
-  .ag-card { background: #fff; border: 1px solid #e8daf5; border-radius: 8px; padding: 16px; margin-bottom: 20px; }
-  .ag-card h2 { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
-  .ag-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
-  .ag-field { display: flex; flex-direction: column; font-size: 13px; gap: 4px; }
-  .ag-field input, .ag-field select { border: 1px solid #e8daf5; border-radius: 6px; padding: 6px 8px; font-size: 14px; }
-  .ag-btn { background: #6d5b8f; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
-  .ag-btn.sec { background: #f3f0f8; color: #4a3a5c; padding: 4px 10px; font-size: 13px; }
-  .ag-btn:disabled { opacity: .5; cursor: default; }
-  .ag-list { list-style: none; padding: 0; margin: 0; }
-  .ag-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid #f1ecf7; font-size: 14px; flex-wrap: wrap; }
-  .ag-muted { color: #7b6d8d; font-size: 13px; }
-  .ag-msg { margin-top: 10px; font-size: 14px; }
-  .ag-msg.err { color: #b42318; }
-  .ag-msg.ok { color: #067647; }
-  .ag-hours { display: flex; flex-wrap: wrap; gap: 8px; }
-  .ag-hours label { font-size: 13px; display: flex; gap: 4px; align-items: center; }
-  .ag-back { font-size: 14px; color: #6d5b8f; text-decoration: none; display: inline-block; margin-bottom: 12px; }
-</style>
-<div class="ag-wrap">
-  <a href="/" class="ag-back">&lsaquo; Conversas</a>
-  <h1 style="font-size:20px;font-weight:600;margin-bottom:16px;">Bloqueio de agenda</h1>
+  :root {
+    --p:#6d5b8f; --pd:#4a3a5c; --pl:#f3f0f8; --acl:#f0e8f7;
+    --bg:#faf8fc; --surf:#fff; --fg:#2d1f42; --mut:#6b5d7d; --bd:#e8daf5;
+    --free-bg:#dcfce7; --free-fg:#15803d;
+    --busy-bg:#dbeafe; --busy-fg:#1d4ed8;
+    --block-bg:#fee2e2; --block-fg:#b91c1c;
+    --holi-bg:#ffedd5; --holi-fg:#c2410c;
+    --reop-bg:#cffafe; --reop-fg:#0e7490;
+    --extra-bg:#ede9fe; --extra-fg:#6d28d9;
+    --off-a:#f1edf6; --off-b:#e8e2f0;
+    --r:8px; --sh:0 1px 2px rgb(0 0 0/.04);
+  }
+  .ag-page { min-height:100vh; background:var(--bg); padding:2.5rem 2rem 4rem; font-family:'Fira Sans',-apple-system,sans-serif; color:var(--fg); letter-spacing:-.01em; }
+  .ag-wrap { max-width:1080px; margin:0 auto; }
+  .ag-page button { font-family:inherit; cursor:pointer; }
+  .ag-page :focus-visible { outline:3px solid #9b7db8; outline-offset:2px; }
+  .ag-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:1.6rem; flex-wrap:wrap; gap:1rem; }
+  .ag-hleft { display:flex; align-items:center; gap:1.1rem; }
+  .ag-icon { width:44px; height:44px; background:var(--p); border-radius:8px; display:flex; align-items:center; justify-content:center; color:#fff; }
+  .ag-icon svg { width:24px; height:24px; }
+  .ag-title { font-size:1.5rem; font-weight:600; line-height:1.3; margin:0; }
+  .ag-sub { font-size:.85rem; color:var(--mut); margin-top:.2rem; }
+  .ag-back { font-size:.8rem; color:var(--p); text-decoration:none; font-weight:600; display:flex; align-items:center; gap:.3rem; }
+  .ag-tabs { display:flex; gap:.5rem; margin-bottom:1.1rem; }
+  .ag-tab { padding:.55rem 1.1rem; border-radius:7px; font-size:.85rem; font-weight:600; background:var(--surf); color:var(--mut); border:1px solid var(--bd); transition:background .15s,color .15s; }
+  .ag-tab:hover { color:var(--p); }
+  .ag-tab.active { background:var(--p); color:#fff; border-color:var(--p); }
+  .ag-toolbar { display:flex; align-items:center; gap:.9rem; margin-bottom:.4rem; flex-wrap:wrap; position:relative; }
+  .ag-today { padding:.45rem 1rem; border-radius:7px; border:1px solid var(--bd); background:var(--surf); color:var(--p); font-weight:600; font-size:.82rem; transition:background .15s; }
+  .ag-today:hover { background:var(--pl); }
+  .ag-nav { display:flex; gap:.25rem; }
+  .ag-navbtn { width:36px; height:36px; border-radius:50%; border:none; background:transparent; color:var(--p); display:flex; align-items:center; justify-content:center; transition:background .15s; }
+  .ag-navbtn:hover { background:var(--pl); }
+  .ag-navbtn svg { width:18px; height:18px; }
+  .ag-pick { font-size:1.2rem; font-weight:600; display:flex; align-items:center; gap:.4rem; padding:.25rem .55rem; border-radius:7px; border:none; background:transparent; color:var(--fg); transition:background .15s; }
+  .ag-pick:hover { background:var(--pl); }
+  .ag-pick svg { width:16px; height:16px; color:var(--mut); }
+  .ag-spacer { flex:1; }
+  .ag-viewtog { display:flex; border:1px solid var(--bd); border-radius:7px; overflow:hidden; }
+  .ag-viewtog button { padding:.45rem .9rem; font-size:.8rem; font-weight:600; color:var(--mut); border:none; background:var(--surf); transition:background .15s; }
+  .ag-viewtog button.on { background:var(--p); color:#fff; }
+  .ag-picker { position:absolute; top:2.9rem; left:92px; z-index:20; background:var(--surf); border:1px solid var(--bd); border-radius:10px; box-shadow:0 8px 24px rgb(0 0 0/.12); padding:1rem; width:300px; }
+  .ag-picker[hidden] { display:none; }
+  .ag-pyear { display:flex; align-items:center; justify-content:space-between; margin-bottom:.7rem; font-weight:600; }
+  .ag-pyear button { border:none; background:transparent; color:var(--p); width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; }
+  .ag-pyear button:hover { background:var(--pl); }
+  .ag-pyear svg { width:16px; height:16px; }
+  .ag-pmonths { display:grid; grid-template-columns:repeat(3,1fr); gap:.4rem; }
+  .ag-pm { text-align:center; padding:.55rem 0; border-radius:7px; font-size:.82rem; font-weight:600; color:var(--fg); border:1px solid transparent; background:transparent; transition:background .15s; }
+  .ag-pm:hover { background:var(--pl); }
+  .ag-pm.on { background:var(--p); color:#fff; }
 
-  <div class="ag-card">
-    <h2>Bloquear horários</h2>
-    <div class="ag-row">
-      <label class="ag-field">Médico
-        <select id="f-doctor">
-          {% for key, label in medicos.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-        </select>
-      </label>
-      <label class="ag-field">De <input type="date" id="f-from" /></label>
-      <label class="ag-field">Até <input type="date" id="f-to" /></label>
-      <label class="ag-field">Alcance
-        <select id="f-scope">
-          <option value="full_day">Dia inteiro</option>
-          <option value="morning">Só manhã</option>
-          <option value="afternoon">Só tarde</option>
-          <option value="hours">Horários específicos</option>
-        </select>
-      </label>
-    </div>
-    <div class="ag-field" id="hours-box" style="display:none;">
-      Horários (vale para um dia só)
-      <div class="ag-hours">
-        {% for h in range(7, 21) %}
-        <label><input type="checkbox" class="f-hour" value="{{ h }}" /> {{ '%02d' % h }}h</label>
-        {% endfor %}
+  .ag-cal { background:var(--surf); border:1px solid var(--bd); border-radius:var(--r); overflow:auto; box-shadow:var(--sh); margin-top:.6rem; }
+  .ag-grid { display:grid; min-width:640px; }
+  .ag-grid.week { grid-template-columns:52px repeat(7,1fr); }
+  .ag-grid.month { grid-template-columns:repeat(7,1fr); }
+  .ag-dow { text-align:center; padding:.5rem 0; font-size:.72rem; font-weight:600; color:var(--mut); border-right:1px solid var(--bd); border-bottom:1px solid var(--bd); background:var(--surf); }
+  .ag-dow small { display:block; font-size:1.05rem; color:var(--fg); font-weight:600; margin-top:.1rem; }
+  button.ag-dow { border-top:none; border-left:none; transition:background .15s; font-family:inherit; }
+  button.ag-dow:hover:not(:disabled) { background:var(--pl); }
+  button.ag-dow:disabled { cursor:default; }
+  .ag-dow.today small { color:var(--p); text-decoration:underline; }
+  .ag-tax { border-right:1px solid var(--bd); border-bottom:1px solid var(--bd); font-size:.68rem; color:var(--mut); text-align:right; padding:.25rem .4rem; height:40px; }
+  .ag-slot { position:relative; border:none; border-right:1px solid var(--bd); border-bottom:1px solid var(--bd); height:40px; padding:3px 6px; font-size:.68rem; font-weight:600; display:flex; align-items:center; gap:4px; text-align:left; transition:filter .15s; background:var(--surf); }
+  .ag-slot:hover:not(:disabled) { filter:brightness(.95); }
+  .ag-slot:disabled { cursor:default; }
+  .ag-slot svg { width:12px; height:12px; flex:none; }
+  .ag-slot.free { background:var(--free-bg); color:var(--free-fg); }
+  .ag-slot.busy { background:var(--busy-bg); color:var(--busy-fg); border-left:3px solid var(--busy-fg); }
+  .ag-slot.blocked { background:var(--block-bg); color:var(--block-fg); border-left:3px solid var(--block-fg); }
+  .ag-slot.nope { background:repeating-linear-gradient(45deg,var(--off-a),var(--off-a) 6px,var(--off-b) 6px,var(--off-b) 12px); }
+  .ag-slot.picked { outline:2px solid var(--p); outline-offset:-2px; background:var(--acl); color:var(--p); }
+  .ag-slot.past { opacity:.55; }
+  .ag-cell { position:relative; min-height:96px; border:none; border-right:1px solid var(--bd); border-bottom:1px solid var(--bd); padding:.35rem .4rem; display:flex; flex-direction:column; align-items:flex-start; gap:3px; text-align:left; background:var(--surf); color:var(--fg); transition:filter .15s; }
+  .ag-cell:hover:not(:disabled) { filter:brightness(.96); }
+  .ag-cell:disabled { cursor:default; }
+  .ag-cell .n { font-size:.85rem; font-weight:600; }
+  .ag-cell.out { background:var(--bg); color:var(--mut); }
+  .ag-cell.past { opacity:.55; }
+  .ag-cell.istoday .n { background:var(--p); color:#fff; border-radius:999px; padding:0 .45rem; }
+  .ag-cell.k-dia_bloqueado { background:var(--block-bg); }
+  .ag-cell.k-feriado { background:var(--holi-bg); }
+  .ag-cell.picked { outline:2px solid var(--p); outline-offset:-2px; background:var(--acl); }
+  .ag-tag { display:inline-flex; align-items:center; gap:3px; font-size:.66rem; font-weight:700; border-radius:4px; padding:1px 5px; }
+  .ag-tag svg { width:11px; height:11px; }
+  .ag-tag.dia_bloqueado, .ag-tag.bloqueio_parcial { background:var(--block-bg); color:var(--block-fg); }
+  .ag-tag.feriado { background:var(--holi-bg); color:var(--holi-fg); }
+  .ag-tag.reaberto { background:var(--reop-bg); color:var(--reop-fg); }
+  .ag-tag.horario_extra { background:var(--extra-bg); color:var(--extra-fg); }
+  .ag-legend { display:flex; gap:1.3rem; flex-wrap:wrap; margin-top:1rem; font-size:.76rem; color:var(--mut); }
+  .ag-legend span { display:flex; align-items:center; gap:.4rem; }
+  .ag-dot { width:12px; height:12px; border-radius:4px; display:inline-block; border:1px solid rgb(0 0 0/.08); }
+  .ag-empty { padding:1.5rem; font-size:.9rem; color:var(--mut); }
+
+  .ag-menu { position:fixed; z-index:50; background:var(--surf); border:1px solid var(--bd); border-radius:10px; box-shadow:0 10px 28px rgb(0 0 0/.16); padding:.6rem; width:240px; }
+  .ag-menu .t { font-size:.76rem; font-weight:700; padding:.1rem .5rem .5rem; }
+  .ag-menu button { display:flex; align-items:center; gap:.5rem; width:100%; text-align:left; padding:.5rem .6rem; border-radius:6px; border:none; background:transparent; font-size:.8rem; font-weight:600; color:var(--fg); transition:background .15s; }
+  .ag-menu button:hover { background:var(--pl); }
+  .ag-menu button svg { width:15px; height:15px; color:var(--p); flex:none; }
+  .ag-menu button.danger svg { color:var(--block-fg); }
+
+  .ag-selbox { background:var(--surf); border:1px solid var(--bd); border-radius:8px; box-shadow:var(--sh); padding:1.25rem 1.5rem; margin-top:1.5rem; }
+  .ag-selhead { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.6rem; margin-bottom:.9rem; }
+  .ag-selhead h2 { margin:0; font-size:1rem; font-weight:600; }
+  .ag-switch { display:flex; align-items:center; gap:.5rem; font-size:.8rem; color:var(--mut); }
+  .ag-toggle { width:42px; height:24px; border-radius:999px; background:#8d7fa3; border:none; position:relative; transition:background .15s; padding:0; }
+  .ag-toggle::after { content:""; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%; background:#fff; transition:transform .15s; }
+  .ag-toggle[aria-checked="true"] { background:var(--p); }
+  .ag-toggle[aria-checked="true"]::after { transform:translateX(18px); }
+  .ag-chips { display:flex; flex-wrap:wrap; gap:.45rem; margin-bottom:1rem; min-height:1.8rem; }
+  .ag-chip { background:var(--acl); border:1px solid #dcc6ec; color:var(--pd); border-radius:999px; padding:.3rem .5rem .3rem .75rem; font-size:.76rem; font-weight:600; display:flex; align-items:center; gap:.35rem; }
+  .ag-chip.day { background:var(--block-bg); border-color:#f6bcbc; color:var(--block-fg); }
+  .ag-chip button { border:none; background:transparent; color:inherit; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; padding:0; }
+  .ag-chip button:hover { background:rgb(0 0 0/.08); }
+  .ag-chip button svg { width:12px; height:12px; }
+  .ag-btnrow { display:flex; gap:.5rem; flex-wrap:wrap; }
+  .ag-btn { padding:.55rem 1rem; border-radius:7px; font-size:.8rem; font-weight:600; border:1px solid var(--bd); background:var(--surf); color:var(--p); transition:background .15s; }
+  .ag-btn:hover:not(:disabled) { background:var(--pl); }
+  .ag-btn.primary { background:var(--p); color:#fff; border-color:var(--p); }
+  .ag-btn.primary:hover:not(:disabled) { background:var(--pd); }
+  .ag-btn:disabled { opacity:.5; cursor:default; }
+  .ag-note { font-size:.78rem; color:var(--mut); margin-top:.85rem; line-height:1.5; }
+  .ag-chips .ag-note { margin-top:0; }
+  .ag-msg { margin-top:1rem; font-size:.9rem; min-height:1.2rem; }
+  .ag-msg.err { color:#b42318; }
+  .ag-msg.ok { color:#067647; }
+  @media (prefers-reduced-motion: reduce) {
+    .ag-page *, .ag-page *::before, .ag-page *::after { transition:none !important; animation:none !important; }
+  }
+  @media (max-width:640px) { .ag-page { padding:1.5rem 1rem 3rem; } .ag-picker { left:0; } }
+</style>
+
+<div class="ag-page"><div class="ag-wrap" id="ag-root" data-today="{{ hoje }}">
+  <div class="ag-header">
+    <div class="ag-hleft">
+      <div class="ag-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></div>
+      <div>
+        <h1 class="ag-title">Bloqueio de agenda</h1>
+        <div class="ag-sub">Escolha o mês, veja livres, ocupados e bloqueados, e bloqueie um ou vários</div>
       </div>
     </div>
-    <div style="margin-top:12px;">
-      <button class="ag-btn" id="btn-block">Bloquear</button>
+    <a class="ag-back" href="/"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg> Voltar ao painel</a>
+  </div>
+
+  <div class="ag-tabs" role="tablist" aria-label="Médico" id="ag-tabs">
+    {% for key, label in medicos.items() %}
+    <button type="button" class="ag-tab{% if loop.first %} active{% endif %}" role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}" data-doctor="{{ key }}">{{ label }}</button>
+    {% endfor %}
+  </div>
+
+  <div class="ag-toolbar">
+    <button type="button" class="ag-today" id="ag-today">Hoje</button>
+    <div class="ag-nav">
+      <button type="button" class="ag-navbtn" id="ag-prev" aria-label="Anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <button type="button" class="ag-navbtn" id="ag-next" aria-label="Próximo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
     </div>
-    <div class="ag-msg" id="msg-block"></div>
+    <button type="button" class="ag-pick" id="ag-pick" aria-haspopup="true" aria-expanded="false"><span id="ag-label"></span> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div class="ag-spacer"></div>
+    <div class="ag-viewtog" role="group" aria-label="Visão">
+      <button type="button" id="ag-v-month" data-view="month">Mês</button>
+      <button type="button" id="ag-v-week" data-view="week" class="on">Semana</button>
+    </div>
+    <div class="ag-picker" id="ag-picker" hidden>
+      <div class="ag-pyear">
+        <button type="button" id="ag-yprev" aria-label="Ano anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <span id="ag-year"></span>
+        <button type="button" id="ag-ynext" aria-label="Próximo ano"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
+      </div>
+      <div class="ag-pmonths" id="ag-pmonths"></div>
+    </div>
   </div>
 
-  <div class="ag-card">
-    <h2>Bloqueios da atendente</h2>
-    {% if bloqueios %}
-    <ul class="ag-list">
-      {% for b in bloqueios %}
-      <li>
-        <span><strong>{{ b.date_br }}</strong> &middot; {{ b.doctor_label }} <span class="ag-muted">{{ b.note or '' }}</span></span>
-        <button class="ag-btn sec" data-unblock="{{ b.id }}">Liberar</button>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="ag-muted">Nenhum bloqueio futuro.</p>
-    {% endif %}
-    <div class="ag-msg" id="msg-list"></div>
+  <div class="ag-cal"><div id="ag-grid"></div></div>
+
+  <div class="ag-legend">
+    <span><span class="ag-dot" style="background:var(--free-fg)"></span> livre</span>
+    <span><span class="ag-dot" style="background:var(--busy-fg)"></span> ocupado (consulta)</span>
+    <span><span class="ag-dot" style="background:var(--block-fg)"></span> bloqueado</span>
+    <span><span class="ag-dot" style="background:var(--holi-fg)"></span> feriado</span>
+    <span><span class="ag-dot" style="background:var(--reop-fg)"></span> feriado reaberto</span>
+    <span><span class="ag-dot" style="background:var(--extra-fg)"></span> horário extra</span>
+    <span><span class="ag-dot" style="background:var(--off-b)"></span> fora da grade</span>
+    <span><span class="ag-dot" style="background:var(--acl);border-color:var(--p)"></span> selecionado</span>
   </div>
 
-  <div class="ag-card">
-    <h2>Próximos feriados</h2>
-    {% if feriados %}
-    <ul class="ag-list">
-      {% for f in feriados %}
-      <li>
-        <span><strong>{{ f.date_br }}</strong> &middot; {{ f.doctor_label }} <span class="ag-muted">{{ f.note or '' }}</span></span>
-        {% if f.reaberto %}
-        <span class="ag-muted">Reaberto (para fechar de novo, use Liberar em Bloqueios da atendente)</span>
-        {% else %}
-        <button class="ag-btn sec" data-reopen-doctor="{{ f.doctor_key }}" data-reopen-date="{{ f.date }}">Reabrir</button>
-        {% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="ag-muted">Nenhum feriado próximo.</p>
-    {% endif %}
-  </div>
-</div>
+  <section class="ag-selbox" aria-labelledby="ag-selh">
+    <div class="ag-selhead">
+      <h2 id="ag-selh">Seleção múltipla</h2>
+      <div class="ag-switch"><span id="ag-multi-l">Selecionar vários</span>
+        <button type="button" class="ag-toggle" id="ag-multi" role="switch" aria-checked="false" aria-labelledby="ag-multi-l"></button>
+      </div>
+    </div>
+    <div class="ag-chips" id="ag-chips"></div>
+    <div class="ag-btnrow">
+      <button type="button" class="ag-btn primary" id="ag-send" disabled>Bloquear selecionados</button>
+      <button type="button" class="ag-btn" id="ag-clear" disabled>Limpar seleção</button>
+    </div>
+    <div class="ag-note">Com "Selecionar vários" ligado, clicar nos horários (ou no cabeçalho de um dia, para o dia todo) vai juntando aqui. Dá pra misturar horários soltos e dias inteiros e bloquear tudo de uma vez, útil para recesso.</div>
+  </section>
+
+  <div class="ag-msg" id="ag-msg" role="status" aria-live="polite"></div>
+</div></div>
 
 <script>
-const $ = (id) => document.getElementById(id);
-function setMsg(el, text, kind) { el.textContent = text; el.className = 'ag-msg ' + (kind || ''); }
+(function () {
+  'use strict';
+  var root = document.getElementById('ag-root');
+  var TODAY = root.dataset.today;
+  var MONTHS = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  var MON3 = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+  var DOW = ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
+  var KIND_LABEL = {dia_bloqueado:'Dia bloqueado', bloqueio_parcial:'Bloqueio parcial', feriado:'Feriado', horario_extra:'Horário extra', reaberto:'Reaberto'};
+  var DOCTORS = {};
+  document.querySelectorAll('#ag-tabs .ag-tab').forEach(function (b) { DOCTORS[b.dataset.doctor] = b.textContent.trim(); });
 
-function syncHours() {
-  const single = $('f-from').value && $('f-from').value === $('f-to').value;
-  const opt = $('f-scope').querySelector('option[value="hours"]');
-  opt.disabled = !single;
-  if (!single && $('f-scope').value === 'hours') $('f-scope').value = 'full_day';
-  $('hours-box').style.display = $('f-scope').value === 'hours' ? '' : 'none';
-}
-['f-from', 'f-to', 'f-scope'].forEach((id) => $(id).addEventListener('change', syncHours));
-$('f-from').addEventListener('change', () => { if (!$('f-to').value) { $('f-to').value = $('f-from').value; syncHours(); } });
-syncHours();
-
-async function post(url, body) {
-  let r;
-  try {
-    r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  } catch (e) {
-    return { ok: false, detail: 'Sem conexão com o painel. Nada foi alterado.' };
+  var NS = 'http://www.w3.org/2000/svg';
+  var ICONS = {
+    lock: '<rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    check: '<path d="M20 6L9 17l-5-5"/>',
+    x: '<path d="M18 6L6 18M6 6l12 12"/>',
+    unlock: '<rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
+    star: '<path d="M12 2l3 7 7 .6-5.3 4.7 1.6 7.2-6.3-3.7-6.3 3.7 1.6-7.2L2 9.6 9 9z"/>'
+  };
+  function icon(name, sw) {
+    var s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
+    s.setAttribute('stroke-width', sw || '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+    s.setAttribute('aria-hidden', 'true'); s.innerHTML = ICONS[name];
+    return s;
   }
-  let data = {};
-  try { data = await r.json(); } catch (e) {}
-  if (!r.ok) return { ok: false, detail: data.detail || 'Não foi possível concluir.' };
-  return { ok: true, data };
-}
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function iso(y, m, d) { return y + '-' + pad(m) + '-' + pad(d); }
+  function parse(s) { var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2], 12); }
+  function fmt(d) { return iso(d.getFullYear(), d.getMonth() + 1, d.getDate()); }
+  function addDays(s, n) { var d = parse(s); d.setDate(d.getDate() + n); return fmt(d); }
+  function mondayOf(s) { var d = parse(s); var w = (d.getDay() + 6) % 7; return addDays(s, -w); }
+  function dowIdx(s) { return (parse(s).getDay() + 6) % 7; }
+  function short(s) { var d = parse(s); return DOW[dowIdx(s)] + ' ' + d.getDate(); }
+  function isPast(s) { return s < TODAY; }
 
-function skippedText(skipped) {
-  if (!skipped || !skipped.length) return '';
-  const parts = skipped.map((s) => `${s.date.split('-').reverse().join('/')} às ${String(s.hour).padStart(2, '0')}h`);
-  return ' Estes horários não foram bloqueados porque já têm consulta: ' + parts.join(', ') + '.';
-}
+  var st = {
+    doctor: document.querySelector('#ag-tabs .ag-tab').dataset.doctor,
+    view: 'week', cursor: TODAY, pickerYear: +TODAY.slice(0, 4),
+    month: [], week: {}, sel: {}, multi: false, seq: 0
+  };
 
-$('btn-block').addEventListener('click', async () => {
-  const msg = $('msg-block');
-  if (!$('f-from').value || !$('f-to').value) { setMsg(msg, 'Escolha as datas De e Até.', 'err'); return; }
-  const scope = $('f-scope').value;
-  const hours = scope === 'hours' ? [...document.querySelectorAll('.f-hour:checked')].map((c) => parseInt(c.value, 10)) : [];
-  if (scope === 'hours' && !hours.length) { setMsg(msg, 'Marque ao menos um horário.', 'err'); return; }
-  $('btn-block').disabled = true;
-  setMsg(msg, 'Bloqueando...', '');
-  const res = await post('/api/agenda/block', {
-    doctor: $('f-doctor').value, date_from: $('f-from').value, date_to: $('f-to').value,
-    scope, hours, reopen_holiday: false,
+  // ── Mensagens ──────────────────────────────────────────────────────────────
+  var msgEl = document.getElementById('ag-msg');
+  function say(text, kind) { msgEl.textContent = text; msgEl.className = 'ag-msg' + (kind ? ' ' + kind : ''); }
+
+  async function api(method, url, body) {
+    var opts = {method: method, headers: {}};
+    if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    var r;
+    try { r = await fetch(url, opts); } catch (e) { throw new Error('Sem conexão com o painel. Nada foi alterado.'); }
+    var data = null;
+    try { data = await r.json(); } catch (e) { /* corpo vazio */ }
+    if (!r.ok) {
+      var d = data && data.detail;
+      throw new Error(typeof d === 'string' ? d : 'Não foi possível concluir.');
+    }
+    return data;
+  }
+
+  // ── Carregar dados ─────────────────────────────────────────────────────────
+  async function load(keepMsg) {
+    var seq = ++st.seq;
+    var c = parse(st.cursor);
+    try {
+      if (st.view === 'month') {
+        var data = await api('GET', '/api/agenda/month?doctor=' + st.doctor + '&year=' + c.getFullYear() + '&month=' + (c.getMonth() + 1));
+        if (seq !== st.seq) return;
+        st.month = Array.isArray(data) ? data : [];
+      } else {
+        var w = await api('GET', '/api/agenda/week?doctor=' + st.doctor + '&start=' + mondayOf(st.cursor));
+        if (seq !== st.seq) return;
+        st.week = w || {};
+      }
+      if (!keepMsg) say('');
+    } catch (e) {
+      if (seq !== st.seq) return;
+      st.month = []; st.week = {};
+      say(e.message, 'err');
+    }
+    render();
+  }
+
+  // ── Render ─────────────────────────────────────────────────────────────────
+  var gridHost = document.getElementById('ag-grid');
+  function render() {
+    closeMenu();
+    var c = parse(st.cursor);
+    document.getElementById('ag-label').textContent = MONTHS[c.getMonth()] + ' ' + c.getFullYear();
+    document.getElementById('ag-v-month').classList.toggle('on', st.view === 'month');
+    document.getElementById('ag-v-week').classList.toggle('on', st.view === 'week');
+    document.getElementById('ag-v-month').setAttribute('aria-pressed', String(st.view === 'month'));
+    document.getElementById('ag-v-week').setAttribute('aria-pressed', String(st.view === 'week'));
+    gridHost.textContent = '';
+    gridHost.appendChild(st.view === 'month' ? renderMonth(c) : renderWeek());
+    renderSelection();
+  }
+
+  function selDay(s) { return st.sel[s]; }
+  function isSlotPicked(s, h) { var e = st.sel[s]; return !!e && (e.full || e.hours.indexOf(h) >= 0); }
+
+  function renderWeek() {
+    var start = mondayOf(st.cursor);
+    var g = el('div', 'ag-grid week');
+    g.appendChild(el('div', 'ag-dow'));
+    var days = [];
+    for (var i = 0; i < 7; i++) {
+      var ds = addDays(start, i); days.push(ds);
+      var b = el('button', 'ag-dow' + (ds === TODAY ? ' today' : ''));
+      b.type = 'button';
+      b.appendChild(document.createTextNode(DOW[i]));
+      b.appendChild(el('small', null, String(parse(ds).getDate())));
+      b.setAttribute('aria-label', 'Dia ' + short(ds) + ', ações do dia');
+      b.disabled = isPast(ds);
+      (function (dsv, btn) { btn.addEventListener('click', function () { dayClicked(dsv, btn); }); })(ds, b);
+      g.appendChild(b);
+    }
+    var hours = {};
+    days.forEach(function (ds) { (st.week[ds] || []).forEach(function (s) { hours[s.hour] = true; }); });
+    var hl = Object.keys(hours).map(Number).sort(function (a, b) { return a - b; });
+    if (!hl.length) {
+      var wrap = el('div');
+      wrap.appendChild(g);
+      wrap.appendChild(el('div', 'ag-empty', 'Nenhum horário da grade nesta semana.'));
+      return wrap;
+    }
+    hl.forEach(function (h) {
+      g.appendChild(el('div', 'ag-tax', pad(h)));
+      days.forEach(function (ds) {
+        var slot = (st.week[ds] || []).filter(function (s) { return s.hour === h; })[0];
+        var b = el('button', 'ag-slot');
+        b.type = 'button';
+        var label = short(ds) + ' ' + pad(h) + 'h';
+        if (!slot) {
+          b.classList.add('nope'); b.disabled = true; b.setAttribute('aria-label', label + ', fora da grade');
+        } else if (slot.status === 'busy') {
+          b.classList.add('busy'); b.textContent = 'Consulta'; b.disabled = true; b.setAttribute('aria-label', label + ', consulta marcada');
+        } else if (slot.status === 'blocked') {
+          b.classList.add('blocked'); b.appendChild(icon('lock')); b.setAttribute('aria-label', label + ', bloqueado');
+          b.addEventListener('click', function () { slotMenu(ds, h, slot, b); });
+        } else {
+          b.classList.add('free'); b.appendChild(el('span', null, 'livre')); b.setAttribute('aria-label', label + ', livre');
+          b.addEventListener('click', function () { slotMenu(ds, h, slot, b); });
+          if (isPast(ds)) b.disabled = true;
+        }
+        if (slot && slot.status === 'free' && isSlotPicked(ds, h)) {
+          b.classList.add('picked'); b.textContent = ''; b.appendChild(icon('check', '3'));
+          b.setAttribute('aria-label', label + ', selecionado');
+        }
+        if (isPast(ds)) b.classList.add('past');
+        g.appendChild(b);
+      });
+    });
+    return g;
+  }
+
+  function monthByDate() {
+    var m = {};
+    st.month.forEach(function (r) { (m[r.date] = m[r.date] || []).push(r); });
+    return m;
+  }
+
+  function renderMonth(c) {
+    var g = el('div', 'ag-grid month');
+    DOW.forEach(function (n) { g.appendChild(el('div', 'ag-dow', n)); });
+    var first = iso(c.getFullYear(), c.getMonth() + 1, 1);
+    var start = mondayOf(first);
+    var by = monthByDate();
+    for (var i = 0; i < 42; i++) {
+      var ds = addDays(start, i), d = parse(ds);
+      if (i >= 35 && d.getMonth() !== c.getMonth()) break;
+      var inMonth = d.getMonth() === c.getMonth();
+      var rows = inMonth ? (by[ds] || []) : [];
+      var b = el('button', 'ag-cell');
+      b.type = 'button';
+      if (!inMonth) b.classList.add('out');
+      if (ds === TODAY) b.classList.add('istoday');
+      if (isPast(ds)) b.classList.add('past');
+      rows.forEach(function (r) { if (r.kind === 'dia_bloqueado' || r.kind === 'feriado') b.classList.add('k-' + r.kind); });
+      if (rows.some(function (r) { return r.kind === 'reaberto'; })) b.classList.remove('k-feriado');
+      b.appendChild(el('span', 'n', String(d.getDate())));
+      var names = [];
+      rows.forEach(function (r) {
+        var t = el('span', 'ag-tag ' + r.kind);
+        if (r.kind === 'dia_bloqueado' || r.kind === 'bloqueio_parcial') t.appendChild(icon('lock'));
+        t.appendChild(document.createTextNode(KIND_LABEL[r.kind] || r.kind));
+        b.appendChild(t); names.push(KIND_LABEL[r.kind] || r.kind);
+      });
+      if (selDay(ds)) { b.classList.add('picked'); }
+      b.setAttribute('aria-label', short(ds) + (names.length ? ', ' + names.join(', ') : ', sem exceções') + (selDay(ds) ? ', selecionado' : ''));
+      b.disabled = !inMonth || isPast(ds);
+      (function (dsv, btn, rr) { btn.addEventListener('click', function () { dayClicked(dsv, btn, rr); }); })(ds, b, rows);
+      g.appendChild(b);
+    }
+    return g;
+  }
+
+  // ── Menu de ação ───────────────────────────────────────────────────────────
+  var menuEl = null, menuOpener = null;
+  function closeMenu(restoreFocus) {
+    if (menuEl) { menuEl.remove(); menuEl = null; }
+    if (restoreFocus && menuOpener && document.body.contains(menuOpener)) menuOpener.focus();
+    menuOpener = null;
+  }
+  function openMenu(anchor, title, actions) {
+    closeMenu();
+    menuOpener = anchor;
+    var m = el('div', 'ag-menu');
+    m.setAttribute('role', 'menu');
+    m.appendChild(el('div', 't', title));
+    actions.forEach(function (a) {
+      var b = el('button', a.danger ? 'danger' : '');
+      b.type = 'button'; b.setAttribute('role', 'menuitem');
+      b.appendChild(icon(a.icon)); b.appendChild(document.createTextNode(a.label));
+      b.addEventListener('click', function () { closeMenu(); a.run(); });
+      m.appendChild(b);
+    });
+    document.body.appendChild(m);
+    var r = anchor.getBoundingClientRect();
+    var left = r.right + 8, top = r.top - 4;
+    if (left + 250 > window.innerWidth) left = Math.max(8, r.left - 248);
+    if (top + m.offsetHeight > window.innerHeight) top = Math.max(8, window.innerHeight - m.offsetHeight - 8);
+    m.style.left = left + 'px'; m.style.top = top + 'px';
+    menuEl = m;
+    var f = m.querySelector('button'); if (f) f.focus();
+  }
+  document.addEventListener('click', function (e) {
+    if (menuEl && !menuEl.contains(e.target) && !(menuOpener && menuOpener.contains(e.target))) closeMenu();
   });
-  $('btn-block').disabled = false;
-  if (!res.ok) { setMsg(msg, res.detail, 'err'); return; }
-  setMsg(msg, 'Bloqueio feito.' + skippedText(res.data.skipped), 'ok');
-  setTimeout(() => location.reload(), res.data.skipped && res.data.skipped.length ? 4000 : 800);
-});
-
-document.querySelectorAll('[data-unblock]').forEach((btn) => btn.addEventListener('click', async () => {
-  if (!confirm('Liberar este bloqueio?')) return;
-  btn.disabled = true;
-  const res = await post('/api/agenda/unblock', { id: btn.dataset.unblock });
-  if (!res.ok) { btn.disabled = false; setMsg($('msg-list'), res.detail, 'err'); return; }
-  location.reload();
-}));
-
-document.querySelectorAll('[data-reopen-doctor]').forEach((btn) => btn.addEventListener('click', async () => {
-  if (!confirm('Reabrir este feriado para este médico?')) return;
-  btn.disabled = true;
-  const d = btn.dataset.reopenDate;
-  const res = await post('/api/agenda/block', {
-    doctor: btn.dataset.reopenDoctor, date_from: d, date_to: d, scope: 'full_day', hours: [], reopen_holiday: true,
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      if (menuEl) { closeMenu(true); }
+      else if (!document.getElementById('ag-picker').hidden) togglePicker(false);
+    } else if (menuEl && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      var items = Array.prototype.slice.call(menuEl.querySelectorAll('button'));
+      var i = items.indexOf(document.activeElement);
+      i = e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
+      items[i].focus(); e.preventDefault();
+    }
   });
-  if (!res.ok) { btn.disabled = false; setMsg($('msg-list'), res.detail, 'err'); return; }
-  location.reload();
-}));
+
+  function blockDay(ds, scope) {
+    return doBlock({doctor: st.doctor, date_from: ds, date_to: ds, scope: scope, hours: [], reopen_holiday: false});
+  }
+  function title(ds, h) { return short(ds) + (h != null ? ' · ' + pad(h) + 'h' : '') + ' · ' + DOCTORS[st.doctor]; }
+
+  function slotMenu(ds, h, slot, anchor) {
+    if (slot.status === 'blocked') {
+      return openMenu(anchor, title(ds, h), [{icon: 'unlock', label: 'Remover exceção', danger: true, run: function () { doUnblock(slot.id); }}]);
+    }
+    if (st.multi) { toggleHour(ds, h); return; }
+    openMenu(anchor, title(ds, h), [
+      {icon: 'lock', label: 'Bloquear só este horário', run: function () { doBlock({doctor: st.doctor, date_from: ds, date_to: ds, scope: 'hours', hours: [h], reopen_holiday: false}); }},
+      {icon: 'lock', label: 'Bloquear a manhã toda', run: function () { blockDay(ds, 'morning'); }},
+      {icon: 'lock', label: 'Bloquear a tarde toda', run: function () { blockDay(ds, 'afternoon'); }},
+      {icon: 'lock', label: 'Bloquear o dia inteiro', run: function () { blockDay(ds, 'full_day'); }},
+      {icon: 'plus', label: 'Adicionar à seleção', run: function () { toggleHour(ds, h, true); }}
+    ]);
+  }
+
+  function dayClicked(ds, anchor, rows) {
+    if (st.multi) { toggleDay(ds); return; }
+    rows = rows || [];
+    var acts = [];
+    var holiday = rows.some(function (r) { return r.kind === 'feriado'; });
+    var reopened = rows.some(function (r) { return r.kind === 'reaberto'; });
+    rows.forEach(function (r) {
+      if (!r.id) return;
+      if (r.kind === 'reaberto') acts.push({icon: 'unlock', label: 'Remover reabertura', danger: true, run: function () { doUnblock(r.id); }});
+      else if (r.kind !== 'feriado') acts.push({icon: 'unlock', label: 'Remover exceção (' + (KIND_LABEL[r.kind] || r.kind).toLowerCase() + ')', danger: true, run: function () { doUnblock(r.id); }});
+    });
+    if (holiday && !reopened) {
+      acts.unshift({icon: 'star', label: 'Reabrir para este médico', run: function () {
+        doBlock({doctor: st.doctor, date_from: ds, date_to: ds, scope: 'full_day', hours: [], reopen_holiday: true});
+      }});
+    } else {
+      acts.push(
+        {icon: 'lock', label: 'Bloquear a manhã toda', run: function () { blockDay(ds, 'morning'); }},
+        {icon: 'lock', label: 'Bloquear a tarde toda', run: function () { blockDay(ds, 'afternoon'); }},
+        {icon: 'lock', label: 'Bloquear o dia inteiro', run: function () { blockDay(ds, 'full_day'); }},
+        {icon: 'plus', label: 'Adicionar dia à seleção', run: function () { toggleDay(ds, true); }}
+      );
+    }
+    openMenu(anchor, title(ds), acts);
+  }
+
+  // ── Ações na Eva ───────────────────────────────────────────────────────────
+  var busy = false;
+  function skippedText(sk) {
+    if (!sk || !sk.length) return '';
+    return ' Pulados por já terem consulta: ' + sk.map(function (s) { return short(s.date) + (s.hour != null ? ' ' + pad(s.hour) + 'h' : ''); }).join(', ') + '.';
+  }
+  async function doBlock(body, afterOk) {
+    if (busy) return; busy = true; say('Enviando...');
+    try {
+      var r = await api('POST', '/api/agenda/block', body);
+      say((body.reopen_holiday ? 'Feriado reaberto.' : 'Bloqueio feito.') + skippedText(r.skipped), 'ok');
+      if (afterOk) afterOk();
+    } catch (e) { say(e.message, 'err'); }
+    busy = false;
+    await load(true);
+  }
+  async function doUnblock(id) {
+    if (busy) return; busy = true; say('Enviando...');
+    try { await api('POST', '/api/agenda/unblock', {id: id}); say('Exceção removida.', 'ok'); }
+    catch (e) { say(e.message, 'err'); }
+    busy = false;
+    await load(true);
+  }
+
+  // ── Seleção múltipla ───────────────────────────────────────────────────────
+  function toggleHour(ds, h, forceAdd) {
+    var e = st.sel[ds];
+    if (e && e.full) { if (!forceAdd) delete st.sel[ds]; render(); return; }
+    if (!e) e = st.sel[ds] = {full: false, hours: []};
+    var i = e.hours.indexOf(h);
+    if (i >= 0 && !forceAdd) e.hours.splice(i, 1); else if (i < 0) e.hours.push(h);
+    if (!e.hours.length) delete st.sel[ds];
+    render();
+  }
+  function toggleDay(ds, forceAdd) {
+    if (st.sel[ds] && st.sel[ds].full && !forceAdd) delete st.sel[ds];
+    else st.sel[ds] = {full: true, hours: []};
+    render();
+  }
+  function renderSelection() {
+    var host = document.getElementById('ag-chips');
+    host.textContent = '';
+    var dates = Object.keys(st.sel).sort();
+    dates.forEach(function (ds) {
+      var e = st.sel[ds];
+      var chip = el('span', 'ag-chip' + (e.full ? ' day' : ''));
+      chip.appendChild(el('b', null, short(ds)));
+      var hs = e.hours.slice().sort(function (a, b) { return a - b; });
+      chip.appendChild(document.createTextNode(' · ' + (e.full ? 'dia inteiro' : hs.map(function (h) { return pad(h) + 'h'; }).join(', '))));
+      var x = el('button'); x.type = 'button'; x.appendChild(icon('x', '2.5'));
+      x.setAttribute('aria-label', 'Remover ' + short(ds) + ' da seleção');
+      x.addEventListener('click', function () { delete st.sel[ds]; render(); });
+      chip.appendChild(x);
+      host.appendChild(chip);
+    });
+    if (!dates.length) host.appendChild(el('span', 'ag-note', 'Nada selecionado ainda.'));
+    var n = dates.length;
+    var send = document.getElementById('ag-send');
+    send.disabled = !n;
+    send.textContent = n ? 'Bloquear ' + (n === 1 ? '1 dia selecionado' : n + ' dias selecionados') : 'Bloquear selecionados';
+    document.getElementById('ag-clear').disabled = !n;
+  }
+  document.getElementById('ag-clear').addEventListener('click', function () { st.sel = {}; render(); });
+  document.getElementById('ag-send').addEventListener('click', function () {
+    var items = Object.keys(st.sel).sort().map(function (ds) {
+      var e = st.sel[ds];
+      return e.full ? {date: ds, scope: 'full_day'} : {date: ds, scope: 'hours', hours: e.hours.slice().sort(function (a, b) { return a - b; })};
+    });
+    if (!items.length) return;
+    doBlock({doctor: st.doctor, items: items}, function () { st.sel = {}; });
+  });
+  var multi = document.getElementById('ag-multi');
+  multi.addEventListener('click', function () {
+    st.multi = !st.multi;
+    multi.setAttribute('aria-checked', String(st.multi));
+  });
+
+  // ── Navegação ──────────────────────────────────────────────────────────────
+  function step(dir) {
+    if (st.view === 'month') { var c = parse(st.cursor); c.setDate(1); c.setMonth(c.getMonth() + dir); st.cursor = fmt(c); }
+    else st.cursor = addDays(st.cursor, 7 * dir);
+    load();
+  }
+  document.getElementById('ag-prev').addEventListener('click', function () { step(-1); });
+  document.getElementById('ag-next').addEventListener('click', function () { step(1); });
+  document.getElementById('ag-today').addEventListener('click', function () { st.cursor = TODAY; load(); });
+  document.querySelectorAll('.ag-viewtog button').forEach(function (b) {
+    b.addEventListener('click', function () { st.view = b.dataset.view; load(); });
+  });
+  document.querySelectorAll('#ag-tabs .ag-tab').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (b.dataset.doctor === st.doctor) return;
+      if (Object.keys(st.sel).length && !confirm('Trocar de médico limpa a seleção atual. Continuar?')) return;
+      st.sel = {}; st.doctor = b.dataset.doctor;
+      document.querySelectorAll('#ag-tabs .ag-tab').forEach(function (t) {
+        var on = t === b; t.classList.toggle('active', on); t.setAttribute('aria-selected', String(on));
+      });
+      load();
+    });
+  });
+
+  // ── Seletor mês/ano ────────────────────────────────────────────────────────
+  var picker = document.getElementById('ag-picker'), pickBtn = document.getElementById('ag-pick');
+  function togglePicker(open) {
+    picker.hidden = !open; pickBtn.setAttribute('aria-expanded', String(open));
+    if (open) { st.pickerYear = parse(st.cursor).getFullYear(); drawPicker(); }
+  }
+  function drawPicker() {
+    document.getElementById('ag-year').textContent = st.pickerYear;
+    var host = document.getElementById('ag-pmonths'); host.textContent = '';
+    var c = parse(st.cursor);
+    MON3.forEach(function (n, i) {
+      var b = el('button', 'ag-pm' + (st.pickerYear === c.getFullYear() && i === c.getMonth() ? ' on' : ''), n);
+      b.type = 'button';
+      b.addEventListener('click', function () { st.cursor = iso(st.pickerYear, i + 1, 1); togglePicker(false); load(); });
+      host.appendChild(b);
+    });
+  }
+  pickBtn.addEventListener('click', function () { togglePicker(picker.hidden); });
+  document.getElementById('ag-yprev').addEventListener('click', function () { st.pickerYear--; drawPicker(); });
+  document.getElementById('ag-ynext').addEventListener('click', function () { st.pickerYear++; drawPicker(); });
+  document.addEventListener('click', function (e) {
+    if (!picker.hidden && !picker.contains(e.target) && !pickBtn.contains(e.target)) togglePicker(false);
+  });
+
+  load();
+})();
 </script>
 {% endblock %}
