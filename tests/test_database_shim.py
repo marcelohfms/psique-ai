@@ -839,3 +839,40 @@ async def test_upsert_user_continua_copiando_nome_valido_do_contato():
         await database.upsert_user("5583988887777", {"name": "Ana Luiza", "email": "j@x.com"})
 
     assert captured["patient_data"]["name"] == "Ana Luiza"
+
+
+@pytest.mark.asyncio
+async def test_get_upcoming_appointments_attaches_patient_relationship():
+    """Quando o contato gerencia um familiar (ex.: o pai), a consulta desse familiar
+    deve voltar com patient_relationship preenchido ('pai'), para a Eva confirmar que
+    a consulta já está no nome do parente certo quando o contato esclarece "é pro meu
+    pai" (caso Helder, 02/12/2026 — pai e filho homônimos no mesmo número)."""
+    users = [
+        {"id": "p-filho", "patient_name": "Helder Siqueira Maciel Júnior",
+         "guardian_relationship": None},
+        {"id": "p-pai", "patient_name": "Helder Siqueira Maciel",
+         "guardian_relationship": "pai"},
+    ]
+    future_rows = [{
+        "appointment_id": "a-pai",
+        "start_time": "2026-12-02T14:00:00+00:00",
+        "end_time": "2026-12-02T15:00:00+00:00",
+        "status": "scheduled",
+        "patient_id": "p-pai",
+    }]
+    table = MagicMock()
+    for m in ("select", "eq", "in_", "order", "gte", "lt", "is_"):
+        getattr(table, m).return_value = table
+    table.not_ = table
+    table.execute = AsyncMock(side_effect=[
+        MagicMock(data=future_rows), MagicMock(data=[]), MagicMock(data=[]),
+        MagicMock(data=[]), MagicMock(data=[]),
+    ])
+    client = MagicMock()
+    client.from_.return_value = table
+    with patch("app.database.get_supabase", new_callable=AsyncMock, return_value=client), \
+         patch("app.database.get_users_by_phone", new_callable=AsyncMock, return_value=users):
+        result = await database.get_upcoming_appointments("12033646976")
+    assert result and result[0]["patient_name"] == "Helder Siqueira Maciel"
+    # o parentesco do paciente da consulta é anexado à linha
+    assert result[0]["patient_relationship"] == "pai"

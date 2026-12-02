@@ -31,3 +31,19 @@ def test_payment_difficulty_is_not_reschedule_rule():
     # E a regra tem que chegar aos dois prompts via placeholder.
     assert "{cancellation_rules}" in EXISTING_PATIENT_SYSTEM
     assert "{cancellation_rules}" in NEW_PATIENT_SYSTEM
+
+
+def test_existing_patient_rule_confirms_relative_appointment_already_correct():
+    """Quando o contato esclarece que a consulta é de um parente e já existe uma
+    consulta no nome desse parente (parentesco ao lado do nome), a Eva deve confirmar
+    que está tudo certo, sem oferecer transferir nem reagendar — e NÃO afirmar quando
+    o parentesco declarado não casa com nenhum paciente da lista (caso Helder,
+    02/12/2026)."""
+    rule = EXISTING_PATIENT_SYSTEM
+    assert "CONSULTA DE UM FAMILIAR JÁ NO NOME CERTO" in rule
+    # confirma em vez de oferecer transferir/reagendar
+    assert "oferecer transferir a consulta nem agendar uma nova" in rule
+    # trava de segurança: só afirma quando o parentesco casa com um paciente da lista
+    assert "SÓ afirme isso quando o parentesco declarado casar com um paciente da lista" in rule
+    # quando não casa, não confirma — transfere para conferência
+    assert "transfer_to_human" in rule

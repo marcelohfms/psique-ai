@@ -8423,3 +8423,67 @@ async def test_blocked_number_never_reaches_graph():
             mock_save.assert_not_awaited()
     finally:
         gg.chatbot = original
+
+
+@pytest.mark.asyncio
+async def test_patient_agent_prompt_shows_patient_relationship_in_appointment_line():
+    """Quando a consulta é de um familiar que o contato gerencia, a linha da consulta
+    em 'Consultas agendadas' traz o parentesco entre parênteses. Sem isso a Eva não
+    liga "a consulta é pro meu pai" ao paciente da consulta e oferece transferir ou
+    reagendar algo que já está certo (caso Helder, 02/12/2026 — pai e filho homônimos
+    no mesmo número; a consulta já estava no nome do pai)."""
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    from unittest.mock import AsyncMock, patch
+    from langchain_core.messages import HumanMessage, AIMessage
+    from tests.conftest import CONFIG
+    from app.graph.nodes import patient_agent_node
+
+    TZ = ZoneInfo("America/Recife")
+    now = _dt.datetime.now(TZ)
+    tomorrow = (now + _dt.timedelta(days=1)).replace(hour=11, minute=0, second=0, microsecond=0)
+
+    appt = {
+        "appointment_id": "appt-pai",
+        "start_time": tomorrow.isoformat(),
+        "booking_fee_paid_at": now.isoformat(),
+        "booking_fee_waived": False,
+        "modality": "presencial",
+        "patient_name": "Helder Siqueira Maciel",
+        "patient_relationship": "pai",
+    }
+
+    captured = {}
+
+    class _FakeLLM:
+        async def ainvoke(self, messages):
+            captured["messages"] = messages
+            return AIMessage(content="ok")
+
+    state = {
+        "phone": "12033646976@s.whatsapp.net",
+        "stage": "patient_agent",
+        "user_name": "Helder Siqueira Maciel Júnior",
+        "patient_name": "Helder Siqueira Maciel Júnior",
+        "patient_age": 30,
+        "is_patient": True,
+        "is_returning_patient": True,
+        "preferred_doctor": "bruna",
+        "messages": [HumanMessage(content="a consulta é pro meu pai")],
+    }
+
+    with patch("app.graph.nodes.get_user_by_phone", new_callable=AsyncMock, return_value=None), \
+         patch("app.graph.nodes.get_upcoming_appointments", new_callable=AsyncMock, return_value=[appt]), \
+         patch("app.google_calendar.format_doctor_schedules", return_value=""), \
+         patch("app.graph.nodes._get_agent_llm", return_value=_FakeLLM()), \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock), \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock), \
+         patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=[]), \
+         patch("app.graph.nodes.get_last_assistant_message_time", new_callable=AsyncMock, return_value=None), \
+         patch("app.graph.nodes.is_registration_complete", return_value=True), \
+         patch("app.graph.nodes.upsert_user", new_callable=AsyncMock, return_value=None):
+        await patient_agent_node(state, CONFIG)
+
+    system_prompt = captured["messages"][0].content
+    # o parentesco aparece colado ao nome do paciente na linha da consulta
+    assert "Helder Siqueira Maciel (pai)" in system_prompt

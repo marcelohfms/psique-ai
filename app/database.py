@@ -456,6 +456,12 @@ async def get_upcoming_appointments(phone: str) -> list[dict]:
         return []
     patient_ids = [u["id"] for u in users]
     name_by_id = {u["id"]: (u.get("patient_name") or u.get("name") or "") for u in users}
+    # Parentesco do paciente com o contato (ex.: "pai", "mãe", "filho(a)"); None
+    # quando o próprio contato é o paciente (is_self). Serve para a Eva ligar uma
+    # frase como "a consulta é pro meu pai" ao paciente da consulta e confirmar que
+    # já está certo, em vez de oferecer transferir/reagendar (caso Helder, 02/12/2026
+    # — pai e filho homônimos no mesmo número).
+    relationship_by_id = {u["id"]: (u.get("guardian_relationship") or None) for u in users}
     # Nascimento e preço especial do paciente: o chamador precisa deles para
     # calcular o saldo real de cada consulta (esperado - já pago).
     _pricing_by_id = {
@@ -543,7 +549,11 @@ async def get_upcoming_appointments(phone: str) -> list[dict]:
     # Attach patient_name to each row so the caller can attribute the appointment
     # to the correct patient when the contact manages more than one.
     def _attach(r: dict) -> dict:
-        return dict(r, **_pricing_by_id.get(r.get("patient_id"), {}))
+        return dict(
+            r,
+            patient_relationship=relationship_by_id.get(r.get("patient_id")),
+            **_pricing_by_id.get(r.get("patient_id"), {}),
+        )
 
     future_result.data = [_attach(r) for r in (future_result.data or [])]
     recent_result.data = [_attach(r) for r in (recent_result.data or [])]
