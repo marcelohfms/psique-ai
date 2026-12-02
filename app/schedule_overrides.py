@@ -62,6 +62,14 @@ def effective_override(doctor_key: str, date_str: str) -> list[Window] | None:
     return _pick(entries)
 
 
+def effective_source(doctor_key: str, date_str: str) -> str | None:
+    """Fonte da linha que vence na data (panel > holiday > code), ou None."""
+    entries = _CACHE.get(doctor_key, {}).get(date_str)
+    if not entries:
+        return None
+    return max(entries, key=lambda e: SOURCE_PRIORITY.get(e[0], 0))[0]
+
+
 def effective_overrides(doctor_key: str) -> dict[str, list[Window]]:
     return {d: _pick(e) for d, e in _CACHE.get(doctor_key, {}).items() if e}
 
@@ -146,3 +154,14 @@ async def list_rows(sources: tuple[str, ...], through: date | None = None) -> li
         q = q.lte("date", through.isoformat())
     resp = await q.order("date").execute()
     return resp.data or []
+
+
+async def month_row_ids(doctor_key: str, start: date, end: date) -> dict[tuple[str, str], str]:
+    """(data ISO, source) -> id das linhas do médico entre start e end (inclusive)."""
+    client = await get_supabase()
+    resp = await (
+        client.table(_TABLE).select("id,date,source")
+        .eq("doctor_key", doctor_key)
+        .gte("date", start.isoformat()).lte("date", end.isoformat()).execute()
+    )
+    return {(str(r["date"])[:10], r["source"]): r["id"] for r in resp.data or []}

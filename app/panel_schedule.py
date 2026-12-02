@@ -5,6 +5,7 @@ eventos "🔒 Bloqueado" no Google Calendar do médico. Nunca cria evento em hor
 que já tem consulta: esses horários voltam em `skipped`.
 """
 import asyncio
+import calendar as _cal
 import logging
 from datetime import date, datetime, timedelta
 
@@ -235,3 +236,43 @@ async def handle_unblock(body: dict) -> tuple[int, dict]:
         d = _parse_date(row.get("date"))
         await asyncio.to_thread(_restore_blocks, service, calendar_id, doctor, d)
     return 200, {"ok": True}
+
+
+async def month_status(doctor: str, year: int, month: int) -> list[dict]:
+    """Datas do mês com exceção efetiva: {date, kind, id}. Só cache + grade (sem Calendar).
+
+    kind: feriado (linha holiday); dia_bloqueado (sem janelas); bloqueio_parcial
+    (horas só da grade, menos que ela); horario_extra (tem hora fora da grade, ou
+    reabre a grade inteira por cima de um feriado). `id` é da linha vencedora.
+    """
+    if doctor not in CALENDAR_IDS:
+        raise PanelInputError("médico inválido")
+    try:
+        last = _cal.monthrange(year, month)[1]
+    except (ValueError, _cal.IllegalMonthError):
+        raise PanelInputError("mês inválido")
+    ids: dict = {}
+    try:
+        ids = await so.month_row_ids(doctor, date(year, month, 1), date(year, month, last))
+    except Exception:
+        _logger.exception("painel: não consegui ids das exceções de %s/%s", month, year)
+    out = []
+    for day in range(1, last + 1):
+        d = date(year, month, day)
+        ds = d.isoformat()
+        wins = so.effective_override(doctor, ds)
+        if wins is None:
+            continue
+        source = so.effective_source(doctor, ds)
+        if source == "holiday":
+            kind = "feriado"
+        else:
+            eff, grade = _hours_of(wins), _hours_of(_grade_windows(doctor, d))
+            if not eff:
+                kind = "dia_bloqueado"
+            elif eff < grade:
+                kind = "bloqueio_parcial"
+            else:
+                kind = "horario_extra"
+        out.append({"date": ds, "kind": kind, "id": ids.get((ds, source))})
+    return out

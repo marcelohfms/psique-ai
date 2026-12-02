@@ -672,6 +672,20 @@ async def admin_panel_schedule_block(request: Request, x_admin_secret: str | Non
     return await _run_panel(panel_schedule.handle_block, request)
 
 
+@app.get("/admin/panel/schedule/month")
+async def admin_panel_schedule_month(
+    doctor: str, year: int, month: int, x_admin_secret: str | None = Header(default=None)
+):
+    """Resumo do mês: datas com exceção de agenda e o tipo de cada uma."""
+    _check_admin_secret(x_admin_secret)
+    from app import panel_schedule
+    from app.panel_booking import PanelInputError
+    try:
+        return await panel_schedule.month_status(doctor, year, month)
+    except PanelInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/admin/panel/schedule/unblock")
 async def admin_panel_schedule_unblock(request: Request, x_admin_secret: str | None = Header(default=None)):
     """Liberação de um bloqueio do painel. Ver app/panel_schedule.py."""

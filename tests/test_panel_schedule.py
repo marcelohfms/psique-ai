@@ -214,3 +214,25 @@ async def test_unblock_on_holiday_sweeps_by_listing_and_restores_holiday_events(
     assert [c.args[2] for c in canc.call_args_list] == ["b1"]
     # recriou os 🔒 do feriado nas horas da grade, menos a da consulta (10h)
     assert create.call_count == 6  # 9,11,14,15,16,17
+
+
+async def test_month_status_classifies_kinds():
+    so._CACHE["julio"] = {
+        "2026-12-07": [("panel", [])],  # segunda, dia inteiro
+        "2026-12-08": [("panel", [(9, 0, 12, 0, "escolha")])],  # terça sem grade: hora extra
+        "2026-12-25": [("holiday", [])],
+        "2026-12-21": [("panel", [(9, 0, 12, 0, "escolha"), (14, 0, 19, 0, "escolha")])],  # 18h extra
+        "2026-12-14": [("panel", [(9, 0, 12, 0, "escolha")])],  # só a manhã da grade
+        "2027-01-04": [("panel", [])],  # outro mês, não entra
+    }
+    ids = {("2026-12-07", "panel"): "id-7", ("2026-12-25", "holiday"): "id-25"}
+    with patch.object(so, "month_row_ids", AsyncMock(return_value=ids)):
+        out = await ps.month_status("julio", 2026, 12)
+    got = {r["date"]: (r["kind"], r["id"]) for r in out}
+    assert got == {
+        "2026-12-07": ("dia_bloqueado", "id-7"),
+        "2026-12-08": ("horario_extra", None),
+        "2026-12-14": ("bloqueio_parcial", None),
+        "2026-12-21": ("horario_extra", None),
+        "2026-12-25": ("feriado", "id-25"),
+    }
