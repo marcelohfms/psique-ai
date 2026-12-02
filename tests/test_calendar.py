@@ -540,10 +540,33 @@ async def test_timezone_america_recife(freeze_calendar_now):
 
 # ── format_doctor_schedules ────────────────────────────────────────────────────
 
-def test_format_schedules_shows_regular_when_exception_blocks_day():
+_SEED_CACHE = {
+    "julio": {
+        "2026-06-01": [("code", [(9, 0, 12, 0, "escolha"), (14, 0, 19, 0, "escolha")])],
+        "2026-06-02": [("code", [])],
+        "2026-06-03": [("code", [])],
+        "2026-06-04": [("code", [])],
+        "2026-08-03": [("code", [(9, 0, 12, 0, "escolha"), (14, 0, 17, 0, "escolha")])],
+        "2026-08-31": [("code", [(9, 0, 12, 0, "escolha")])],
+    },
+    "bruna": {
+        "2026-08-03": [("code", [])],
+        "2026-08-05": [("code", [])],
+        "2026-08-07": [("code", [])],
+    },
+}
+
+
+@pytest.fixture
+def seeded_overrides(monkeypatch):
+    """Semeia o cache de schedule_overrides (fonte única das exceções)."""
+    monkeypatch.setattr("app.schedule_overrides._CACHE", _SEED_CACHE)
+
+
+def test_format_schedules_shows_regular_when_exception_blocks_day(seeded_overrides):
     """Blocked exception days must NOT hide the regular weekday schedule.
 
-    When SCHEDULE_EXCEPTIONS has an empty-list entry for a weekday (blocking that
+    When schedule_overrides has an empty-list entry for a weekday (blocking that
     specific date), format_doctor_schedules must still show the regular schedule
     for that weekday so the LLM knows the doctor is available on other occurrences.
     Without this fix the LLM would think the doctor never works that weekday.
@@ -576,7 +599,7 @@ def test_format_schedules_shows_regular_when_exception_blocks_day():
     assert "EXCETO 03/06" in quarta_line
 
 
-def test_format_schedules_extended_exception_shows_regular_too():
+def test_format_schedules_extended_exception_shows_regular_too(seeded_overrides):
     """Extended-schedule exceptions must show both regular and exception windows."""
     from app.google_calendar import format_doctor_schedules
 
@@ -681,7 +704,7 @@ def test_days_summary_is_derived_from_doctor_schedules():
 # cadastro (COLLECT_SYSTEM, que não recebe format_doctor_schedules) a Eva diz
 # "Dr. Júlio atende segunda" num feriado.
 
-def test_days_summary_lists_upcoming_blocked_dates():
+def test_days_summary_lists_upcoming_blocked_dates(seeded_overrides):
     from app.google_calendar import format_doctor_days_summary
 
     with patch("app.google_calendar.date") as mock_date:
@@ -701,7 +724,7 @@ def test_days_summary_lists_upcoming_blocked_dates():
     assert "03/08 (segunda) atende manhã e tarde" in julio_exc, julio_exc
 
 
-def test_days_summary_lists_reduced_schedule_exception():
+def test_days_summary_lists_reduced_schedule_exception(seeded_overrides):
     """31/08 é segunda, mas o Dr. Júlio só atende de manhã nessa data."""
     from app.google_calendar import format_doctor_days_summary
 
@@ -1101,13 +1124,12 @@ def test_grid_violation_julio_block_overruns_day():
 
 
 def test_grid_violation_blocked_day():
-    with _patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", {"julio": {"2026-10-05": []}}):
+    with _db_cache("julio", "2026-10-05", []):
         assert grid_violation("julio", _dt(2026, 10, 5, 9, 0, tzinfo=_TZR), 60) == "dia_bloqueado"
 
 
 def test_grid_violation_exception_window():
-    exc = {"julio": {"2026-10-05": [(15, 0, 17, 0, "escolha")]}}
-    with _patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", exc):
+    with _db_cache("julio", "2026-10-05", [(15, 0, 17, 0, "escolha")]):
         assert grid_violation("julio", _dt(2026, 10, 5, 9, 0, tzinfo=_TZR), 60) == "fora_da_excecao"
         assert grid_violation("julio", _dt(2026, 10, 5, 15, 0, tzinfo=_TZR), 60) is None
 
@@ -1280,13 +1302,13 @@ async def test_get_available_slots_hides_blocked(freeze_calendar_now):
     assert slots == []
 
 
-def test_existing_exceptions_still_hold():
-    # Cache vazio: o dicionário continua valendo (fallback).
-    exc = {"julio": {"2026-10-05": []}}
-    with _patch("app.schedule_overrides._CACHE", {}), \
-         _patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", exc):
+def test_exceptions_read_from_table():
+    from app.google_calendar import _day_override
+    # Sem linha no banco: sem exceção, cai na grade.
+    with _patch("app.schedule_overrides._CACHE", {}):
+        assert _day_override("julio", "2026-10-05") is None
+    # A linha do banco é a única fonte.
+    with _db_cache("julio", "2026-10-05", []):
         assert grid_violation("julio", _dt(2026, 10, 5, 9, 0, tzinfo=_TZR), 60) == "dia_bloqueado"
-    # Linha do banco vence o dicionário.
-    with _db_cache("julio", "2026-10-05", [(9, 0, 12, 0, "escolha")]), \
-         _patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", exc):
+    with _db_cache("julio", "2026-10-05", [(9, 0, 12, 0, "escolha")]):
         assert grid_violation("julio", _dt(2026, 10, 5, 9, 0, tzinfo=_TZR), 60) is None

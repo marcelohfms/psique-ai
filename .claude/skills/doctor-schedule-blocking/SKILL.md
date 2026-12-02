@@ -1,6 +1,6 @@
 ---
 name: doctor-schedule-blocking
-description: Use whenever asked to bloquear/liberar a agenda de um médico (Dr. Júlio / Dra. Bruna) em uma data específica, ou to block/unblock a doctor's calendar for a given day. Covers both the Google Calendar side (creating "🔒 Bloqueado" events) and the code side (SCHEDULE_EXCEPTIONS in app/google_calendar.py) so the Eva bot stops offering those slots.
+description: Use whenever asked to bloquear/liberar a agenda de um médico (Dr. Júlio / Dra. Bruna) em uma data específica, ou to block/unblock a doctor's calendar for a given day. Covers both the Google Calendar side (creating "🔒 Bloqueado" events) and the code side (exceções na tabela schedule_overrides, editada pelo painel /agenda) so the Eva bot stops offering those slots.
 ---
 
 # Bloqueio de agenda de médico (data específica)
@@ -8,7 +8,7 @@ description: Use whenever asked to bloquear/liberar a agenda de um médico (Dr. 
 Bloquear a agenda de um médico num dia tem duas partes independentes — **fazer as duas**, não só uma:
 
 1. **Google Calendar** (efeito imediato, visual) — criar eventos "🔒 Bloqueado" nos horários da grade.
-2. **Código** (`app/google_calendar.py`) — adicionar a data em `SCHEDULE_EXCEPTIONS` para que a Eva pare de oferecer esses horários (só vale após deploy).
+2. **Exceção no banco** — a tabela Supabase `schedule_overrides` guarda as exceções (o código não tem mais o dict `SCHEDULE_EXCEPTIONS`). A atendente edita pelo calendário do painel em `/agenda`, e a Eva lê do cache (refresh a cada 60s, sem deploy).
 
 ## Regra mais importante: NÃO sobrescrever horários já agendados
 
@@ -64,14 +64,6 @@ def main():
             print(f"  Bloqueado: {calendar_id} {d:02d}/{m:02d} {hour:02d}:00 -> {result['id']}")
 ```
 
-## Passo 2 — adicionar exceção no código
+## Passo 2 — registrar a exceção
 
-Em `SCHEDULE_EXCEPTIONS` (`app/google_calendar.py`), sob a chave do médico (`"julio"` ou `"bruna"`):
-
-```python
-"2026-07-06": [],  # Segunda: sem atendimento (bloqueado)
-```
-
-Lista vazia = médico não atende nesse dia inteiro. Se for bloqueio parcial (só alguns horários da grade), usar o formato de janelas normal excluindo o período bloqueado — ver exemplos já existentes no arquivo (ex. `"2026-06-29"` da Bruna).
-
-Rodar `uv run pytest --tb=short` depois de editar, para garantir que nada quebrou.
+Use o calendário do painel em `/agenda` (bloquear dia, manhã, tarde ou horários; liberar remove a linha). Não edite código: `SCHEDULE_EXCEPTIONS` foi removido. Cada linha de `schedule_overrides` tem `doctor_key` (`julio` ou `bruna`), `date`, `source` (`panel`, `holiday` ou `code`) e `windows` (lista de janelas; lista vazia = sem atendimento no dia). O painel também cria os eventos "🔒 Bloqueado" no Google Calendar.

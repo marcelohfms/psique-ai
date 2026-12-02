@@ -238,8 +238,12 @@ async def lifespan(app: FastAPI):
 
     async with _graph_lifespan(app):
         await start_scheduler()
-        from app.schedule_overrides import refresh_cache, start_refresh_loop
+        from app.schedule_overrides import cache_size, refresh_cache, start_refresh_loop
         await refresh_cache()
+        if cache_size() == 0:
+            logger.warning(
+                "schedule_overrides cache subiu vazio — exceções/feriados podem não valer até o próximo refresh"
+            )
         overrides_task = asyncio.create_task(start_refresh_loop())
         # Rede de segurança contra mensagem muda perdida no buffer. In-process: a
         # varredura reprocessa via process_message, que depende do grafo (com o
@@ -670,6 +674,39 @@ async def admin_panel_schedule_block(request: Request, x_admin_secret: str | Non
     _check_admin_secret(x_admin_secret)
     from app import panel_schedule
     return await _run_panel(panel_schedule.handle_block, request)
+
+
+@app.get("/admin/panel/schedule/month")
+async def admin_panel_schedule_month(
+    doctor: str, year: int, month: int, x_admin_secret: str | None = Header(default=None)
+):
+    """Resumo do mês: datas com exceção de agenda e o tipo de cada uma."""
+    _check_admin_secret(x_admin_secret)
+    from app import panel_schedule
+    from app.panel_booking import PanelInputError
+    try:
+        return await panel_schedule.month_status(doctor, year, month)
+    except PanelInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/admin/panel/schedule/week")
+async def admin_panel_schedule_week(
+    doctor: str, start: str, x_admin_secret: str | None = Header(default=None)
+):
+    """Disponibilidade hora a hora da semana (livre, ocupado, bloqueado)."""
+    _check_admin_secret(x_admin_secret)
+    from datetime import date as _date
+    from app import panel_schedule
+    from app.panel_booking import PanelInputError
+    try:
+        start_date = _date.fromisoformat(start)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="data inválida")
+    try:
+        return await panel_schedule.week_availability(doctor, start_date)
+    except PanelInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/admin/panel/schedule/unblock")

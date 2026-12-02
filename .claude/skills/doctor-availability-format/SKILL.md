@@ -20,7 +20,7 @@ uv run python .claude/skills/doctor-availability-format/fetch_slots.py \
 - `--dates`: uma ou mais datas `DD/MM` (ex.: as segundas do mês)
 - Opcionais: `--shift` (`manha`/`tarde`/`noite`/`qualquer`, default `qualquer`), `--minutes` (default 60)
 
-O script usa `get_available_slots` de [app/google_calendar.py](../../../app/google_calendar.py), então já respeita a grade do médico, `SCHEDULE_EXCEPTIONS`, eventos ocupados e a antecedência mínima (não mostra horários no passado nem nas próximas ~4h).
+O script usa `get_available_slots` de [app/google_calendar.py](../../../app/google_calendar.py), então já respeita a grade do médico, as exceções da tabela `schedule_overrides` (painel `/agenda`), eventos ocupados e a antecedência mínima (não mostra horários no passado nem nas próximas ~4h).
 
 Para descobrir quais datas correspondem a "as segundas de julho" etc., calcule os dias da semana no mês. Datas já passadas e dias sem vaga simplesmente não aparecem na mensagem final.
 

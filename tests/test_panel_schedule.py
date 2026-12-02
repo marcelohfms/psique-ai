@@ -214,3 +214,142 @@ async def test_unblock_on_holiday_sweeps_by_listing_and_restores_holiday_events(
     assert [c.args[2] for c in canc.call_args_list] == ["b1"]
     # recriou os 🔒 do feriado nas horas da grade, menos a da consulta (10h)
     assert create.call_count == 6  # 9,11,14,15,16,17
+
+
+GRADE = [(9, 0, 12, 0, "escolha"), (14, 0, 18, 0, "escolha")]
+
+
+async def test_month_status_classifies_kinds():
+    so._CACHE["julio"] = {
+        "2026-12-07": [("panel", [])],
+        "2026-12-08": [("panel", [(9, 0, 12, 0, "escolha")])],  # subconjunto
+        "2026-12-09": [("panel", GRADE)],  # igual à grade
+        "2026-12-10": [("panel", GRADE + [(18, 0, 19, 0, "escolha")])],  # 18h extra
+        "2026-12-25": [("holiday", [])],
+        "2027-01-04": [("panel", [])],  # outro mês, não entra
+    }
+    ids = {("2026-12-07", "panel"): "id-7", ("2026-12-09", "panel"): "id-9",
+           ("2026-12-25", "holiday"): "id-25"}
+    with patch.object(so, "month_row_ids", AsyncMock(return_value=ids)), \
+         patch.object(ps, "_grade_windows", return_value=GRADE):
+        out = await ps.month_status("julio", 2026, 12)
+    got = {r["date"]: (r["kind"], r["id"]) for r in out}
+    assert got == {
+        "2026-12-07": ("dia_bloqueado", "id-7"),
+        "2026-12-08": ("bloqueio_parcial", None),
+        "2026-12-09": ("reaberto", "id-9"),
+        "2026-12-10": ("horario_extra", None),
+        "2026-12-25": ("feriado", "id-25"),
+    }
+
+
+async def test_month_status_ids_failure_returns_none_ids():
+    so._CACHE["julio"] = {"2026-12-07": [("panel", [])]}
+    with patch.object(so, "month_row_ids", AsyncMock(side_effect=RuntimeError("db"))), \
+         patch.object(ps, "_grade_windows", return_value=GRADE):
+        out = await ps.month_status("julio", 2026, 12)
+    assert out == [{"date": "2026-12-07", "kind": "dia_bloqueado", "id": None}]
+
+
+@pytest.mark.parametrize("year,month", [(0, 12), (10000, 1), (2026, 13), (2026, 0)])
+async def test_month_status_rejects_bad_year_month(year, month):
+    with pytest.raises(PanelInputError):
+        await ps.month_status("julio", year, month)
+
+
+def _ev_range(summary, start_h, end_h, eid="e"):
+    return {
+        "id": eid, "summary": summary,
+        "start": {"dateTime": f"2026-12-07T{start_h:02d}:00:00-03:00"},
+        "end": {"dateTime": f"2026-12-07T{end_h:02d}:00:00-03:00"},
+    }
+
+
+async def test_week_availability_marks_free_busy_blocked():
+    # 11h removida por bloqueio do painel; consulta de 2h às 9h; 15h consulta de 1h
+    so._CACHE["julio"] = {MON: [("panel", [(9, 0, 11, 0, "escolha"), (14, 0, 18, 0, "escolha")])]}
+    items = {MON: [_ev_range("Consulta - A", 9, 11, "c1"), _ev_range("Consulta - B", 15, 16, "c2"),
+                   _ev_range(ps.BLOCK_SUMMARY, 11, 12, "b1"),
+                   {"id": "allday", "summary": "Feriado", "start": {"date": MON}, "end": {"date": "2026-12-08"}}]}
+
+    def day_events(service, cal, d):
+        return items.get(d.isoformat(), [])
+
+    with patch.object(ps, "_service", return_value=MagicMock()), \
+         patch.object(ps, "_day_events", side_effect=day_events), \
+         patch.object(ps, "_grade_windows",
+                      side_effect=lambda doc, d: GRADE if d.weekday() == 0 else []), \
+         patch.object(so, "month_row_ids", AsyncMock(return_value={(MON, "panel"): "row-7"})):
+        out = await ps.week_availability("julio", __import__("datetime").date(2026, 12, 7))
+    assert len(out) == 7
+    mon = {s["hour"]: s for s in out[MON]["slots"]}
+    assert out[MON]["day_kind"] == "bloqueio_parcial" and out[MON]["day_id"] == "row-7"
+    assert out["2026-12-08"] == {"day_kind": None, "day_id": None, "slots": []}
+    assert sorted(mon) == [9, 10, 11, 14, 15, 16, 17]
+    assert mon[9]["status"] == "busy" and mon[10]["status"] == "busy"
+    assert mon[11] == {"hour": 11, "status": "blocked", "id": "row-7"}
+    assert mon[14]["status"] == "free" and mon[15]["status"] == "busy"
+    assert mon[16]["status"] == "free"
+
+
+async def test_week_day_off_has_no_slots():
+    import datetime as dt
+    with patch.object(ps, "_service", return_value=MagicMock()), \
+         patch.object(ps, "_day_events", return_value=[]), \
+         patch.object(ps, "_grade_windows", return_value=[]), \
+         patch.object(so, "month_row_ids", AsyncMock(return_value={})):
+        out = await ps.week_availability("julio", dt.date(2026, 12, 7))
+    assert out["2026-12-13"] == {"day_kind": None, "day_id": None, "slots": []} and len(out) == 7
+
+
+async def test_week_day_kind_holiday_and_reopened():
+    import datetime as dt
+    so._CACHE["julio"] = {
+        "2026-12-07": [("holiday", [])],
+        "2026-12-08": [("panel", GRADE)],  # reaberto
+    }
+    ids = {("2026-12-07", "holiday"): "h7", ("2026-12-08", "panel"): "p8"}
+    with patch.object(ps, "_service", return_value=MagicMock()), \
+         patch.object(ps, "_day_events", return_value=[]), \
+         patch.object(ps, "_grade_windows", return_value=GRADE), \
+         patch.object(so, "month_row_ids", AsyncMock(return_value=ids)):
+        out = await ps.week_availability("julio", dt.date(2026, 12, 7))
+    assert (out["2026-12-07"]["day_kind"], out["2026-12-07"]["day_id"]) == ("feriado", "h7")
+    assert all(s["status"] == "blocked" for s in out["2026-12-07"]["slots"])
+    assert (out["2026-12-08"]["day_kind"], out["2026-12-08"]["day_id"]) == ("reaberto", "p8")
+
+
+@pytest.mark.asyncio
+async def test_block_bulk_applies_all_items():
+    (status, out), create, add = await _block({"doctor": "julio", "items": [
+        {"date": "2026-12-07", "scope": "full_day"},
+        {"date": "2026-12-09", "scope": "morning"},
+        {"date": "2026-12-10", "scope": "hours", "hours": [15, 16]},
+    ]})
+    assert status == 200 and out["ok"] and out["skipped"] == []
+    assert [b["date"] for b in out["blocks"]] == ["2026-12-07", "2026-12-09", "2026-12-10"]
+    assert add.call_count == 3
+    assert create.call_count == 7 + 3 + 2
+    ps._last["refresh"].assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_block_bulk_skips_consulta_keeps_rest():
+    events = [_event("Consulta - Fulano", 10, "c1")]
+    (status, out), create, add = await _block({"doctor": "julio", "items": [
+        {"date": MON, "scope": "hours", "hours": [10]},
+        {"date": "2026-12-08", "scope": "full_day"},
+    ]}, events=events)
+    assert out["skipped"] == [{"date": MON, "hour": 10}]
+    assert [b["date"] for b in out["blocks"]] == [MON, "2026-12-08"]
+    assert add.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_block_bulk_empty_or_invalid_item_is_input_error():
+    with pytest.raises(PanelInputError):
+        await ps.handle_block({"doctor": "julio", "items": []})
+    with pytest.raises(PanelInputError):
+        await ps.handle_block({"doctor": "julio", "items": [{"date": "xx", "scope": "full_day"}]})
+    with pytest.raises(PanelInputError):
+        await ps.handle_block({"doctor": "julio", "items": [{"date": MON, "scope": "hours", "hours": [3]}]})

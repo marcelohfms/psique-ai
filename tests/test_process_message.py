@@ -4412,13 +4412,17 @@ def test_no_prompt_invents_weekdays_for_a_named_doctor():
     assert not offenders, "prompt cita médico real + dia da semana:\n" + "\n".join(offenders)
 
 
-def test_collect_prompt_carries_upcoming_schedule_exceptions():
+def test_collect_prompt_carries_upcoming_schedule_exceptions(monkeypatch):
     """O cadastro não recebe HORÁRIOS DE ATENDIMENTO (só o patient_agent recebe),
     então as exceções de data precisam vir junto de get_doctors_info()."""
     from unittest.mock import patch as _patch
     from datetime import date as _date
     from app.graph.prompts import get_doctors_info
 
+    monkeypatch.setattr(
+        "app.schedule_overrides._CACHE",
+        {"bruna": {"2026-08-03": [("code", [])]}},
+    )
     with _patch("app.google_calendar.date") as mock_date:
         mock_date.today.return_value = _date(2026, 8, 2)
         mock_date.fromisoformat = _date.fromisoformat

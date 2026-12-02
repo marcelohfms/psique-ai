@@ -3,7 +3,7 @@ One-off: reagenda consulta de João Batista Silva Soares De Lima de
 13/07/2026 16:00 -> 16/07/2026 10:00 (online), Dr. Júlio.
 
 16/07/2026 é feriado (Nossa Senhora do Carmo, Recife) e está bloqueado em
-SCHEDULE_EXCEPTIONS para Dr. Júlio (sem atendimento no dia inteiro). Encaixe
+bloqueio de agenda do Dr. Júlio (sem atendimento no dia inteiro). Encaixe
 solicitado explicitamente pela atendente, por isso o script ignora o bloqueio
 de feriado e atualiza o evento diretamente (mesmo tratamento dado ao caso
 Lucas Raphael, scripts/_reschedule_lucas_raphael_16jul_encaixe.py).

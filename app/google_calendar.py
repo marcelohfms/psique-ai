@@ -16,77 +16,6 @@ TZ = ZoneInfo(TIMEZONE)
 #   "online"                  — slot is exclusively online (no choice)
 #   "escolha"                 — patient chooses online or presencial
 # Edit here to change doctor availability — no other file needs to change.
-# Date-specific exceptions that override DOCTOR_SCHEDULES for a single day.
-# Key: "YYYY-MM-DD", Value: list of windows (same tuple format as DOCTOR_SCHEDULES).
-# Empty list means the doctor does not work on that date.
-SCHEDULE_EXCEPTIONS: dict[str, dict[str, list[tuple[int, int, int, int, str]]]] = {
-    "julio": {
-        "2026-06-01": [(9, 0, 12, 0, "escolha"), (14, 0, 19, 0, "escolha")],  # Segunda: adiciona tarde
-        "2026-06-02": [],                                                       # Terça: sem atendimento
-        "2026-06-03": [],                                                       # Quarta: sem atendimento
-        "2026-06-04": [],                                                       # Quinta: sem atendimento
-        "2026-06-15": [],                                                       # Segunda: sem atendimento (bloqueado)
-        "2026-06-17": [(9, 0, 13, 0, "escolha")],                              # Quarta: manhã estendida até 13h (inclui slot 12:00)
-        "2026-06-23": [],                                                       # Segunda: sem atendimento (bloqueado)
-        "2026-06-24": [],                                                       # Quarta: sem atendimento
-        "2026-06-29": [],                                                       # Segunda: sem atendimento (bloqueado)
-        "2026-06-30": [(13, 0, 18, 0, "escolha")],                             # Terça: atendimento à tarde (exceção)
-        "2026-07-06": [],                                                       # Segunda: sem atendimento (bloqueado)
-        "2026-07-23": [],                                                       # Quinta: sem atendimento (bloqueado)
-        "2026-07-16": [],                                                       # Quinta: feriado Nossa Senhora do Carmo (Recife)
-        "2026-08-03": [(9, 0, 12, 0, "escolha"), (14, 0, 17, 0, "escolha")],   # Segunda: 17h bloqueado
-        "2026-08-20": [(9, 0, 10, 0, "escolha"), (15, 0, 18, 0, "escolha")],  # Quinta: 10h, 11h, 14h e 18h-20h bloqueados
-        "2026-08-31": [(9, 0, 12, 0, "escolha")],                              # Segunda: tarde (a partir das 14h) bloqueada
-        "2026-09-07": [],                                                       # Segunda: feriado Independência do Brasil
-        "2026-09-17": [(9, 0, 12, 0, "escolha"), (14, 0, 18, 0, "escolha"), (18, 0, 19, 0, "escolha")],  # Quinta: 19h bloqueado
-        "2026-09-23": [],                                                       # Quarta: sem atendimento (bloqueado)
-        "2026-09-30": [(9, 0, 11, 0, "escolha")],                              # Quarta: 11h bloqueado
-        "2026-10-12": [],                                                       # Segunda: feriado Nossa Sra. Aparecida
-        "2026-10-15": [],                                                       # Quinta: sem atendimento (bloqueado)
-        "2026-10-19": [],                                                       # Segunda: sem atendimento (bloqueado)
-        "2026-10-21": [],                                                       # Quarta: sem atendimento (bloqueado)
-        "2026-10-22": [],                                                       # Quinta: sem atendimento (bloqueado)
-        "2026-10-26": [],                                                       # Segunda: sem atendimento (bloqueado)
-        "2026-10-28": [],                                                       # Quarta: sem atendimento (bloqueado)
-        "2026-10-29": [],                                                       # Quinta: sem atendimento (bloqueado)
-        "2026-11-02": [],                                                       # Segunda: feriado Finados
-        "2026-12-02": [(10, 0, 12, 0, "escolha")],                             # Quarta: 9h bloqueado
-        "2026-12-24": [],                                                       # Quinta: ponto facultativo Véspera de Natal
-        "2026-12-28": [],                                                       # Segunda: recesso de fim de ano
-        "2026-12-30": [],                                                       # Quarta: recesso de fim de ano
-        "2026-12-31": [],                                                       # Quinta: ponto facultativo Véspera de Ano Novo
-        # Dr. Júlio volta do recesso em 04/01/2027 (agenda liberada a partir dessa data)
-        "2027-01-06": [],                                                       # Quarta: sem atendimento (bloqueado)
-        "2027-01-20": [],                                                       # Quarta: sem atendimento (bloqueado)
-    },
-    "bruna": {
-        "2026-05-22": [],  # Sexta: sem atendimento
-        "2026-06-22": [],  # Segunda: sem atendimento
-        "2026-06-23": [],  # Terça: sem atendimento
-        "2026-06-24": [],  # Quarta: sem atendimento
-        "2026-06-29": [(7, 30, 8, 30, "online")],  # Segunda: só manhã (tarde bloqueada)
-        "2026-07-16": [],  # Quinta: feriado Nossa Senhora do Carmo (Recife)
-        "2026-07-24": [],  # Sexta: sem atendimento (bloqueado)
-        "2026-08-03": [],  # Segunda: sem atendimento (bloqueado)
-        "2026-08-05": [],  # Quarta: sem atendimento (bloqueado)
-        "2026-08-07": [],  # Sexta: sem atendimento (bloqueado)
-        "2026-08-19": [(9, 0, 12, 0, "escolha"), (14, 0, 16, 0, "escolha")],  # Quarta: 16h e 17h bloqueados
-        "2026-08-31": [(7, 30, 8, 30, "online")],  # Segunda: só manhã (tarde bloqueada)
-        "2026-09-07": [],  # Segunda: feriado Independência do Brasil
-        "2026-09-09": [(9, 0, 12, 0, "escolha")],  # Quarta: tarde (14h-18h) bloqueada
-        "2026-10-09": [(8, 0, 13, 0, "escolha")],  # Sexta: 12h liberado; tarde (13h-15h) bloqueada
-        "2026-10-12": [],  # Segunda: feriado Nossa Sra. Aparecida
-        "2026-11-02": [],  # Segunda: feriado Finados
-        "2026-11-13": [],  # Sexta: sem atendimento (bloqueado)
-        "2026-11-20": [],  # Sexta: feriado Consciência Negra
-        "2026-12-25": [],  # Sexta: feriado Natal
-        "2026-12-28": [],  # Segunda: recesso de fim de ano
-        "2026-12-30": [],  # Quarta: recesso de fim de ano
-        "2027-01-01": [],  # Sexta: feriado Ano Novo / recesso (volta 08/01)
-        "2027-01-04": [],  # Segunda: recesso de fim de ano (volta 08/01)
-        "2027-01-06": [],  # Quarta: recesso de fim de ano (volta 08/01)
-    },
-}
 
 DOCTOR_SCHEDULES: dict[str, dict[int, list[tuple[int, int, int, int, str]]]] = {
     "bruna": {
@@ -188,23 +117,19 @@ def subtract_windows(
 def _day_override(doctor: str, date_key: str):
     """Janelas de exceção de uma data, ou None se não há exceção.
 
-    Contrato: a linha do banco (schedule_overrides) VENCE o dicionário
-    SCHEDULE_EXCEPTIONS, que segue como fallback até a migração (Task 6) o
-    remover. Tabela vazia = comportamento antigo. `[]` significa "não atende".
+    Fonte única: a tabela schedule_overrides (via cache em memória).
+    `[]` significa "não atende"; None cai na grade padrão.
     """
     from app.schedule_overrides import effective_override
 
-    wins = effective_override(doctor, date_key)
-    if wins is not None:
-        return wins
-    return SCHEDULE_EXCEPTIONS.get(doctor, {}).get(date_key)
+    return effective_override(doctor, date_key)
 
 
 def _merged_exceptions(doctor: str) -> dict:
-    """Dicionário + linhas do banco (banco vence) para resumos/enumerações."""
+    """Exceções vigentes do médico (linhas do banco) para resumos/enumerações."""
     from app.schedule_overrides import effective_overrides
 
-    return {**SCHEDULE_EXCEPTIONS.get(doctor, {}), **effective_overrides(doctor)}
+    return effective_overrides(doctor)
 
 
 def grid_violation(doctor: str, start: datetime, slot_minutes: int) -> str | None:
@@ -267,7 +192,7 @@ _MODALITY_LABELS = {
 
 def format_doctor_schedules() -> str:
     """Return a natural-language Portuguese summary of all doctor schedules.
-    Reads from DOCTOR_SCHEDULES and overlays SCHEDULE_EXCEPTIONS for the next
+    Reads from DOCTOR_SCHEDULES and overlays schedule_overrides for the next
     14 days so Eva has accurate availability when guiding day selection.
     Describes shifts generically (manhã/tarde/noite) rather than exact hours,
     and includes modality info per window.
@@ -275,7 +200,7 @@ def format_doctor_schedules() -> str:
     today = date.today()
     # Map each doctor's upcoming exceptions: weekday → (date_str, windows | None)
     upcoming_exceptions: dict[str, dict[int, tuple[str, list | None]]] = {}
-    for doctor_key in set(SCHEDULE_EXCEPTIONS) | set(DOCTOR_SCHEDULES):
+    for doctor_key in DOCTOR_SCHEDULES:
         exc_map = _merged_exceptions(doctor_key)
         for date_str, windows in exc_map.items():
             exc_date = date.fromisoformat(date_str)
@@ -365,7 +290,7 @@ def _join_pt(items: list[str]) -> str:
 def format_doctor_days_summary(days_ahead: int = 14) -> str:
     """Uma linha fechada por médico com os dias da semana em que ele atende e o
     turno de cada dia, derivada de DOCTOR_SCHEDULES, seguida das exceções de
-    data (SCHEDULE_EXCEPTIONS) dos próximos `days_ahead` dias.
+    data (schedule_overrides) dos próximos `days_ahead` dias.
 
     format_doctor_schedules() já expõe a grade completa, mas em formato de lista
     por dia — o LLM lê isso como referência e, ao responder de memória turnos

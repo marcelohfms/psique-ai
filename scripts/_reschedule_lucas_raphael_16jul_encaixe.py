@@ -3,7 +3,7 @@ One-off: reagenda consulta de Lucas Raphael de Oliveira Pereira e Silva de
 13/07/2026 17:00 (presencial) -> 16/07/2026 18:00 (online), Dr. Júlio.
 
 16/07/2026 é feriado (Nossa Senhora do Carmo, Recife) e está bloqueado em
-SCHEDULE_EXCEPTIONS + no Google Calendar do Dr. Júlio ("🚫 Feriado — Sem
+bloqueio de agenda + no Google Calendar do Dr. Júlio ("🚫 Feriado — Sem
 atendimento" 14:00-20:00). Encaixe solicitado explicitamente pela atendente,
 por isso o script ignora o bloqueio de feriado e cria o evento diretamente.
 

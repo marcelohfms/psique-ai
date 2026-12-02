@@ -4,7 +4,6 @@ from starlette.testclient import TestClient
 
 import eva_client
 import main as dashboard_main
-from tests.conftest import FakeClient
 
 AUTH = ("user", "s3nha-teste")
 
@@ -21,22 +20,103 @@ def test_agenda_page_requires_auth():
     assert _client().get("/agenda").status_code == 401
 
 
-def test_agenda_page_lists_blocks_and_holidays(monkeypatch):
-    store = {"schedule_overrides": [
-        {"id": "p1", "doctor_key": "julio", "date": _iso(3), "windows": [], "source": "panel",
-         "note": "dia inteiro", "calendar_event_ids": []},
-        {"id": "h1", "doctor_key": "bruna", "date": _iso(10), "windows": [], "source": "holiday",
-         "note": "Natal", "calendar_event_ids": []},
-        {"id": "old", "doctor_key": "julio", "date": _iso(-5), "windows": [], "source": "panel",
-         "note": "passado", "calendar_event_ids": []},
-    ]}
-    monkeypatch.setattr(dashboard_main, "get_supabase", lambda: FakeClient(store))
+def test_agenda_page_renders():
     r = _client().get("/agenda", auth=AUTH)
     assert r.status_code == 200
-    assert "dia inteiro" in r.text
-    assert "Natal" in r.text
-    assert "passado" not in r.text
-    assert "Reabrir" in r.text
+    assert "Bloqueio de agenda" in r.text
+    assert "Dr. Júlio" in r.text and "Dra. Bruna" in r.text
+    assert "/api/agenda/month" in r.text and "/api/agenda/week" in r.text
+    assert "prefers-reduced-motion" in r.text
+
+
+def _fake_get(calls, data):
+    async def fake_get(path, params=None, timeout=30.0):
+        calls["args"] = (path, params)
+        return 200, data
+
+    return fake_get
+
+
+def test_api_month_forwards(monkeypatch):
+    calls = {}
+    rows = [{"date": "2026-12-25", "kind": "feriado", "id": "h1"}]
+    monkeypatch.setattr(eva_client, "get", _fake_get(calls, rows))
+    r = _client().get("/api/agenda/month?doctor=julio&year=2026&month=12", auth=AUTH)
+    assert r.status_code == 200
+    assert r.json() == rows
+    assert calls["args"][0] == "/admin/panel/schedule/month"
+    assert calls["args"][1] == {"doctor": "julio", "year": 2026, "month": 12}
+
+
+def test_api_week_forwards(monkeypatch):
+    calls = {}
+    data = {"2026-12-14": [{"hour": 9, "status": "free"}]}
+    monkeypatch.setattr(eva_client, "get", _fake_get(calls, data))
+    r = _client().get("/api/agenda/week?doctor=bruna&start=2026-12-14", auth=AUTH)
+    assert r.status_code == 200
+    assert r.json() == data
+    assert calls["args"][0] == "/admin/panel/schedule/week"
+    assert calls["args"][1] == {"doctor": "bruna", "start": "2026-12-14"}
+
+
+def test_block_single_forwards(monkeypatch):
+    calls = {}
+
+    async def fake_post(path, body, timeout=30.0):
+        calls["args"] = (path, body)
+        return 200, {"ok": True, "blocks": [{"id": "b1"}], "skipped": []}
+
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    body = {"doctor": "julio", "date_from": "2026-12-10", "date_to": "2026-12-10", "scope": "morning"}
+    r = _client().post("/api/agenda/block", auth=AUTH, json=body)
+    assert r.status_code == 200
+    sent = calls["args"][1]
+    assert sent["scope"] == "morning" and sent["date_from"] == "2026-12-10"
+    assert "items" not in sent
+
+
+def test_block_bulk_forwards_and_returns_skipped(monkeypatch):
+    calls = {}
+
+    async def fake_post(path, body, timeout=30.0):
+        calls["args"] = (path, body)
+        return 200, {"ok": True, "blocks": [{"id": "b1"}], "skipped": [{"date": "2026-12-10", "hour": 9}]}
+
+    monkeypatch.setattr(eva_client, "post", fake_post)
+    body = {"doctor": "julio", "items": [
+        {"date": "2026-12-10", "scope": "hours", "hours": [9, 10]},
+        {"date": "2026-12-11", "scope": "full_day"},
+    ]}
+    r = _client().post("/api/agenda/block", auth=AUTH, json=body)
+    assert r.status_code == 200
+    assert r.json()["skipped"] == [{"date": "2026-12-10", "hour": 9}]
+    sent = calls["args"][1]
+    assert calls["args"][0] == "/admin/panel/schedule/block"
+    assert sent["doctor"] == "julio"
+    assert len(sent["items"]) == 2
+    assert sent["items"][0] == {"date": "2026-12-10", "scope": "hours", "hours": [9, 10]}
+    assert "date_from" not in sent
+
+
+def test_block_without_dates_or_items_is_422():
+    r = _client().post("/api/agenda/block", auth=AUTH, json={"doctor": "julio"})
+    assert r.status_code == 422
+
+
+def test_get_eva_unavailable_and_timeout(monkeypatch):
+    async def boom(path, params=None, timeout=30.0):
+        raise eva_client.EvaUnavailable("fora")
+
+    monkeypatch.setattr(eva_client, "get", boom)
+    r = _client().get("/api/agenda/month?doctor=julio&year=2026&month=12", auth=AUTH)
+    assert r.status_code == 503
+
+    async def slow(path, params=None, timeout=30.0):
+        raise eva_client.EvaTimeout("lento")
+
+    monkeypatch.setattr(eva_client, "get", slow)
+    r = _client().get("/api/agenda/week?doctor=julio&start=2026-12-14", auth=AUTH)
+    assert r.status_code == 504
 
 
 def test_block_calls_eva_and_returns_skipped(monkeypatch):
@@ -93,24 +173,6 @@ def test_eva_error_status_passes_message(monkeypatch):
     r = _client().post("/api/agenda/block", auth=AUTH, json=body)
     assert r.status_code == 400
     assert "longo" in r.json()["detail"]
-
-
-def test_reopened_holiday_has_no_reopen_button(monkeypatch):
-    store = {"schedule_overrides": [
-        {"id": "h1", "doctor_key": "bruna", "date": _iso(10), "windows": [], "source": "holiday",
-         "note": "Natal", "calendar_event_ids": []},
-        {"id": "h2", "doctor_key": "julio", "date": _iso(10), "windows": [], "source": "holiday",
-         "note": "Natal", "calendar_event_ids": []},
-        {"id": "p1", "doctor_key": "bruna", "date": _iso(10), "windows": [[9, 12]], "source": "panel",
-         "note": "reaberto", "calendar_event_ids": []},
-    ]}
-    monkeypatch.setattr(dashboard_main, "get_supabase", lambda: FakeClient(store))
-    r = _client().get("/agenda", auth=AUTH)
-    assert r.status_code == 200
-    assert r.text.count('data-reopen-doctor="bruna"') == 0
-    assert r.text.count('data-reopen-doctor="julio"') == 1
-    assert "Reaberto" in r.text
-    assert 'data-unblock="p1"' in r.text
 
 
 def test_reopen_holiday_forwards_body(monkeypatch):

@@ -1,6 +1,5 @@
 from datetime import date
 
-from app.google_calendar import SCHEDULE_EXCEPTIONS
 from app.holidays_pe import holidays_in_range, is_holiday
 
 
@@ -26,13 +25,11 @@ def test_holidays_in_range():
     assert set(r) == {date(2026, 12, 8), date(2026, 12, 25)}
 
 
-def test_known_feriados_in_schedule_exceptions_are_recognized():
+def test_known_feriados_are_recognized():
     """Todo 'feriado' já bloqueado à mão no código tem que ser reconhecido."""
-    # só os cuja anotação não é recesso/ponte; checamos as datas nacionais/municipais
     known = ["2026-07-16", "2026-09-07", "2026-10-12", "2026-11-02",
              "2026-11-20", "2026-12-25", "2027-01-01"]
     for ds in known:
-        assert ds in SCHEDULE_EXCEPTIONS["bruna"] or ds in SCHEDULE_EXCEPTIONS["julio"]
         assert is_holiday(date.fromisoformat(ds)), ds
 
 

@@ -5,12 +5,12 @@ eventos "🔒 Bloqueado" no Google Calendar do médico. Nunca cria evento em hor
 que já tem consulta: esses horários voltam em `skipped`.
 """
 import asyncio
+import calendar as _cal
 import logging
 from datetime import date, datetime, timedelta
 
 from app import schedule_overrides as so
 from app.google_calendar import (
-    SCHEDULE_EXCEPTIONS,
     TIMEZONE,
     TZ,
     _cancel_event,
@@ -30,6 +30,7 @@ CALENDAR_IDS = {
 }
 _SCOPES = {"full_day", "morning", "afternoon", "hours"}
 _MAX_DAYS = 366
+_MAX_ITEMS = 400
 
 
 def _service():
@@ -42,10 +43,8 @@ def _grade_windows(doctor: str, d: date) -> list:
 
 
 def _base_windows(doctor: str, d: date) -> list:
-    """Janelas efetivas do dia (painel incluído), depois dicionário, depois grade."""
+    """Janelas efetivas do dia (tabela schedule_overrides), depois grade."""
     wins = so.effective_override(doctor, d.isoformat())
-    if wins is None:
-        wins = SCHEDULE_EXCEPTIONS.get(doctor, {}).get(d.isoformat())
     if wins is None:
         wins = _grade_windows(doctor, d)
     return list(wins)
@@ -135,10 +134,8 @@ def _apply_day(service, calendar_id: str, doctor: str, d: date, windows: list, b
     return ids, skipped
 
 
-async def handle_block(body: dict) -> tuple[int, dict]:
-    doctor = body.get("doctor")
-    if doctor not in CALENDAR_IDS:
-        raise PanelInputError("médico inválido")
+def _validate_request(doctor: str, body: dict) -> dict:
+    """Valida um pedido (período + alcance). Devolve o pedido normalizado."""
     d_from, d_to = _parse_date(body.get("date_from")), _parse_date(body.get("date_to"))
     if d_to < d_from:
         raise PanelInputError("a data final é anterior à inicial")
@@ -160,10 +157,13 @@ async def handle_block(body: dict) -> tuple[int, dict]:
             if not hours or not set(hours) & valid:
                 raise PanelInputError("nenhum dos horários existe na grade desse dia")
             hours = [h for h in hours if h in valid]
+    return {"d_from": d_from, "d_to": d_to, "scope": scope, "hours": hours, "reopen": reopen}
 
+
+async def _apply_request(service, doctor: str, req: dict, created_by: str) -> tuple[list, list]:
     calendar_id = CALENDAR_IDS[doctor]
-    created_by = body.get("created_by") or body.get("user") or "painel"
-    service = await asyncio.to_thread(_service)
+    d_from, d_to, scope, hours, reopen = (
+        req["d_from"], req["d_to"], req["scope"], req["hours"], req["reopen"])
     blocks, skipped, saved = [], [], []
     d = d_from
     try:
@@ -199,6 +199,38 @@ async def handle_block(body: dict) -> tuple[int, dict]:
             f"Não consegui concluir o bloqueio em {d.isoformat()}. "
             f"Dias já gravados: {done}. Confira a agenda antes de tentar de novo."
         ) from exc
+    return blocks, skipped
+
+
+async def handle_block(body: dict) -> tuple[int, dict]:
+    """Bloqueia um pedido único ou um lote: {"doctor", "items": [{date, scope, hours?}]}."""
+    doctor = body.get("doctor")
+    if doctor not in CALENDAR_IDS:
+        raise PanelInputError("médico inválido")
+    items = body.get("items")
+    if items is None:
+        reqs = [_validate_request(doctor, body)]
+    else:
+        if not isinstance(items, list) or not items:
+            raise PanelInputError("nenhum item para bloquear")
+        if len(items) > _MAX_ITEMS:
+            raise PanelInputError("itens demais no lote")
+        reqs = []
+        for it in items:
+            if not isinstance(it, dict):
+                raise PanelInputError("item inválido")
+            reqs.append(_validate_request(doctor, {
+                "date_from": it.get("date"), "date_to": it.get("date"),
+                "scope": it.get("scope"), "hours": it.get("hours"),
+            }))
+    created_by = body.get("created_by") or body.get("user") or "painel"
+    service = await asyncio.to_thread(_service)
+    blocks, skipped = [], []
+    try:
+        for req in reqs:
+            b, sk = await _apply_request(service, doctor, req, created_by)
+            blocks.extend(b)
+            skipped.extend(sk)
     finally:
         await so.refresh_cache()
     return 200, {"ok": True, "blocks": blocks, "skipped": skipped}
@@ -238,3 +270,101 @@ async def handle_unblock(body: dict) -> tuple[int, dict]:
         d = _parse_date(row.get("date"))
         await asyncio.to_thread(_restore_blocks, service, calendar_id, doctor, d)
     return 200, {"ok": True}
+
+
+def _day_kind(doctor: str, d: date, ids: dict) -> tuple[str | None, str | None]:
+    """Classificação de nível de dia (kind, id da linha vencedora); (None, None) sem exceção."""
+    ds = d.isoformat()
+    wins = so.effective_override(doctor, ds)
+    if wins is None:
+        return None, None
+    source = so.effective_source(doctor, ds)
+    if source == "holiday":
+        kind = "feriado"
+    else:
+        eff, grade = _hours_of(wins), _hours_of(_grade_windows(doctor, d))
+        if not eff:
+            kind = "dia_bloqueado"
+        elif eff < grade:
+            kind = "bloqueio_parcial"
+        elif eff == grade:
+            kind = "reaberto"
+        else:
+            kind = "horario_extra"
+    return kind, ids.get((ds, source))
+
+
+async def month_status(doctor: str, year: int, month: int) -> list[dict]:
+    """Datas do mês com exceção efetiva: {date, kind, id}. Só cache + grade (sem Calendar).
+
+    kind: feriado (linha holiday); dia_bloqueado (sem janelas); bloqueio_parcial
+    (subconjunto próprio da grade); reaberto (janelas iguais à grade, ex.: atende
+    no feriado); horario_extra (tem hora além da grade). `id` é da linha vencedora.
+    """
+    if doctor not in CALENDAR_IDS:
+        raise PanelInputError("médico inválido")
+    if not (1 <= year <= 9999) or not (1 <= month <= 12):
+        raise PanelInputError("mês ou ano inválido")
+    last = _cal.monthrange(year, month)[1]
+    ids: dict = {}
+    try:
+        ids = await so.month_row_ids(doctor, date(year, month, 1), date(year, month, last))
+    except Exception:
+        _logger.exception("painel: não consegui ids das exceções de %s/%s", month, year)
+    out = []
+    for day in range(1, last + 1):
+        d = date(year, month, day)
+        ds = d.isoformat()
+        kind, row_id = _day_kind(doctor, d, ids)
+        if kind is None:
+            continue
+        out.append({"date": ds, "kind": kind, "id": row_id})
+    return out
+
+
+async def week_availability(doctor: str, start_date: date) -> dict:
+    """Disponibilidade hora a hora de 7 dias a partir de start_date.
+
+    Cada dia: {day_kind, day_id, slots}. day_kind/day_id seguem a mesma classificação
+    do month_status (None sem exceção). Só entram as horas da grade do dia (fora dela
+    o painel desenha hachurado).
+    Status: blocked (fora das janelas efetivas; traz `id` da linha quando houver),
+    busy (consulta no Calendar cobrindo a hora, 2h marca as duas) ou free.
+    """
+    if doctor not in CALENDAR_IDS:
+        raise PanelInputError("médico inválido")
+    days = [start_date + timedelta(days=i) for i in range(7)]
+    ids: dict = {}
+    try:
+        ids = await so.month_row_ids(doctor, days[0], days[-1])
+    except Exception:
+        _logger.exception("painel: não consegui ids das exceções da semana")
+    calendar_id = CALENDAR_IDS[doctor]
+    service = await asyncio.to_thread(_service)
+    out: dict = {}
+    for d in days:
+        ds = d.isoformat()
+        day_kind, day_id = _day_kind(doctor, d, ids)
+        grade_hours = sorted(_hours_of(_grade_windows(doctor, d)))
+        if not grade_hours:
+            out[ds] = {"day_kind": day_kind, "day_id": day_id, "slots": []}
+            continue
+        open_hours = _hours_of(_base_windows(doctor, d))
+        events = await asyncio.to_thread(_day_events, service, calendar_id, d)
+        busy: set[int] = set()
+        for e in events:
+            if e.get("summary") != BLOCK_SUMMARY:
+                busy |= _event_hours(e, d)
+        source = so.effective_source(doctor, ds)
+        slots = []
+        for h in grade_hours:
+            if h not in open_hours:
+                slot = {"hour": h, "status": "blocked"}
+                row_id = ids.get((ds, source))
+                if row_id:
+                    slot["id"] = row_id
+            else:
+                slot = {"hour": h, "status": "busy" if h in busy else "free"}
+            slots.append(slot)
+        out[ds] = {"day_kind": day_kind, "day_id": day_id, "slots": slots}
+    return out
