@@ -44,6 +44,19 @@ def test_collect_info_output_rejects_unparseable_date():
     assert obj.birth_date is None
 
 
+def test_collect_info_output_accepts_address_parts():
+    from app.graph.schemas import CollectInfoOutput
+    o = CollectInfoOutput(
+        reply="ok", address_raw="Rua X 123 Boa Viagem Recife PE 50000000",
+        address_zip="50000000", address_number="123", address_complement="apto 10",
+        address_street="Rua X", address_neighborhood="Boa Viagem",
+        address_city="Recife", address_state="PE",
+    )
+    assert o.address_zip == "50000000"
+    assert o.address_city == "Recife"
+    assert o.address_raw.startswith("Rua X")
+
+
 @pytest.mark.parametrize("raw,expected", [
     ("15/01/85",   "15/01/1985"),   # 2-digit year slash
     ("15-01-85",   "15/01/1985"),   # 2-digit year dash

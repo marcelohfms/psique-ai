@@ -98,6 +98,18 @@ class CollectInfoOutput(BaseModel):
     medication_note: str | None = None
     consultation_reason: str | None = None
     referral_professional: str | None = None
+    # Endereço do paciente (para emissão de receita). Preencha só o que o paciente
+    # informar. Quando ele mandar o CEP, preencha address_zip; quando mandar o
+    # endereço por extenso, separe nas partes abaixo. address_raw guarda sempre o
+    # texto cru que o paciente enviou, como rede de segurança.
+    address_raw: str | None = Field(default=None, description="Texto cru do endereço, exatamente como o paciente enviou")
+    address_zip: str | None = Field(default=None, description="CEP informado pelo paciente")
+    address_street: str | None = Field(default=None, description="Rua/logradouro")
+    address_number: str | None = Field(default=None, description="Número")
+    address_complement: str | None = Field(default=None, description="Complemento (apto, bloco, etc.)")
+    address_neighborhood: str | None = Field(default=None, description="Bairro")
+    address_city: str | None = Field(default=None, description="Cidade")
+    address_state: str | None = Field(default=None, description="Estado (UF)")
     is_complete: bool = False
     # Handoff para atendente humano. O LLM de coleta não tem ferramentas, então não
     # consegue chamar transfer_to_human; estes campos são o sinal que o
