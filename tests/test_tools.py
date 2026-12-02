@@ -5034,8 +5034,8 @@ async def test_request_document_receita_sem_medicacao_pede_medicacao():
 
 
 # Contato com pai (paciente dele mesmo) + filha, ambos no mesmo WhatsApp.
-_LEANDRO = {"id": "leandro-id", "patient_name": "Leandro dos Anjos Santos", "name": "Leandro dos Anjos Santos", "birth_date": "06/06/1986"}
-_CATARINA = {"id": "catarina-id", "patient_name": "Catarina Vitória Silva dos Anjos", "name": "Leandro dos Anjos Santos", "birth_date": "03/07/2007"}
+_LEANDRO = {"id": "leandro-id", "patient_name": "Leandro dos Anjos Santos", "name": "Leandro dos Anjos Santos", "birth_date": "06/06/1986", "is_patient": True}
+_CATARINA = {"id": "catarina-id", "patient_name": "Catarina Vitória Silva dos Anjos", "name": "Leandro dos Anjos Santos", "birth_date": "03/07/2007", "is_patient": False}
 
 
 async def test_request_document_override_targets_named_patient():
@@ -5078,7 +5078,12 @@ async def test_request_document_multi_patient_without_override_asks_which_patien
     """Contato com múltiplos pacientes e SEM patient_name_override: em vez de gravar no
     escuro pelo state["patient_name"] (que pode ser o próprio contato, não o paciente da
     consulta), a tool pede o nome e NÃO grava nada — mesma rede de segurança da
-    register_payment/confirm_appointment."""
+    register_payment/confirm_appointment.
+
+    PRIVACIDADE (caso Natalia, 558196332827, 02/12/2026): quem escreve também é
+    paciente (_LEANDRO tem is_patient=True), então a Eva oferece 'é pra você mesma?'
+    e NÃO revela o nome da filha. O único nome que pode aparecer é o do próprio
+    contato."""
     from app.graph.tools import request_document
     client, table, _ = _make_supabase_client()
     with patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
@@ -5094,8 +5099,45 @@ async def test_request_document_multi_patient_without_override_asks_which_patien
             config=CONFIG,
         )
     assert "NÃO ENVIE AO PACIENTE" in result
-    assert "Catarina Vitória Silva dos Anjos" in result
+    # Oferece "é pra você mesma?" porque quem escreve é paciente.
+    assert "você mesma" in result
+    # NUNCA revela o nome do OUTRO paciente (a filha) a quem escreveu.
+    assert "Catarina" not in result
+    # O nome do próprio contato pode aparecer (para a Eva usar como override).
     assert "Leandro dos Anjos Santos" in result
+    assert not table.insert.called
+    mock_sheets.assert_not_awaited()
+    mock_notify.assert_not_awaited()
+    mock_log.assert_not_awaited()
+
+
+async def test_request_document_multi_patient_guardian_only_asks_fullname_no_names():
+    """Contato que NÃO é paciente (só cuida de outros): a tool pede o NOME COMPLETO
+    do paciente sem citar nem listar ninguém — não oferece 'você mesma' (não cabe) e
+    não vaza o nome de nenhum dos pacientes."""
+    from app.graph.tools import request_document
+    _filha_a = {"id": "a-id", "patient_name": "Catarina Vitória Silva dos Anjos", "name": "Mãe Responsável", "is_patient": False}
+    _filho_b = {"id": "b-id", "patient_name": "Leonardo Jose de Sousa Pimentel", "name": "Mãe Responsável", "is_patient": False}
+    client, table, _ = _make_supabase_client()
+    with patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
+         patch("app.graph.tools.get_users_by_phone", new_callable=AsyncMock, return_value=[_filha_a, _filho_b]), \
+         patch("app.graph.tools.log_event", new_callable=AsyncMock) as mock_log, \
+         patch("app.graph.tools._notify_clinic", new_callable=AsyncMock) as mock_notify, \
+         patch("app.google_sheets.append_document_request", new_callable=AsyncMock) as mock_sheets, \
+         patch("app.email_sender.send_document_request_email", new_callable=AsyncMock):
+        result = await request_document.coroutine(
+            document_type="receita",
+            patient_email="mae@gmail.com",
+            state=_make_state(patient_name="Mãe Responsável"),
+            config=CONFIG,
+            medication_note="Ansitec 5mg",
+        )
+    assert "NÃO ENVIE AO PACIENTE" in result
+    assert "NOME COMPLETO" in result
+    assert "você mesma" not in result
+    # Nenhum nome de paciente vaza no retorno.
+    assert "Catarina" not in result
+    assert "Leonardo" not in result
     assert not table.insert.called
     mock_sheets.assert_not_awaited()
     mock_notify.assert_not_awaited()
