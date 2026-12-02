@@ -1922,6 +1922,47 @@ async def test_pending_appointment_success_with_internal_prefix():
     assert result.get("pending_appointment") is None
 
 
+async def test_patient_agent_still_forces_confirm_before_booking():
+    """Pré-agendamento (regressão): resumo 'Só confirmar antes de registrar'
+    mostrado + resposta afirmativa, AINDA sem AGENDAMENTO_OK no histórico → a ordem
+    determinística de chamar confirm_appointment continua sendo injetada no prompt."""
+    state = _make_patient_agent_state(messages=[
+        AIMessage(content="Só confirmar antes de registrar: 😊\n📅 07/12 às 11:00\nPosso confirmar o agendamento?"),
+        HumanMessage(content="Sim"),
+    ])
+    system_msg = await _run_patient_agent(state, last_assistant_time=None)
+    assert system_msg is not None
+    assert "Chame confirm_appointment IMEDIATAMENTE com esses dados" in system_msg.content
+
+
+async def test_patient_agent_does_not_reconfirm_after_booking():
+    """Caso real (02/12/2026): a consulta JÁ foi registrada
+    (ToolMessage AGENDAMENTO_OK + AIMessage 'Consulta registrada') e o paciente
+    manda um 'Sim' atrasado. A Eva NÃO pode repetir o resumo nem perguntar
+    'Posso confirmar?' de novo. O prompt deve avisar que já está registrada e
+    NÃO deve injetar a ordem de chamar confirm_appointment."""
+    from langchain_core.messages import ToolMessage
+    state = _make_patient_agent_state(messages=[
+        AIMessage(content="Só confirmar antes de registrar: 😊\n📅 07/12 às 11:00\nPosso confirmar o agendamento?"),
+        HumanMessage(content="On-line"),
+        AIMessage(content="", tool_calls=[{"name": "confirm_appointment", "args": {}, "id": "tc1"}]),
+        ToolMessage(
+            content="[INSTRUÇÃO INTERNA — NÃO ENVIE AO PACIENTE] AGENDAMENTO_OK\n"
+                    "Dr. Júlio — segunda-feira, 07/12/2026 às 11:00\nID: abc123",
+            tool_call_id="tc1",
+        ),
+        AIMessage(content="Consulta registrada! ✅ Para garantir a vaga, é necessário o pagamento da taxa de reserva de R$ 100,00 em até 2 horas."),
+        HumanMessage(content="Sim"),
+    ])
+    system_msg = await _run_patient_agent(state, last_assistant_time=None)
+    assert system_msg is not None
+    # A trava de pré-agendamento NÃO pode disparar depois de a consulta já ter sido
+    # registrada (senão a Eva é empurrada a re-pedir confirmação / repetir o resumo).
+    assert "Chame confirm_appointment IMEDIATAMENTE com esses dados" not in system_msg.content
+    # E o prompt deve avisar que já está registrada.
+    assert "JÁ FOI REGISTRADA" in system_msg.content
+
+
 # ── Guard: resultado slot-taken de register_payment vai ao paciente verbatim ─
 
 
