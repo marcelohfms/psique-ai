@@ -773,6 +773,14 @@ def _registration_question(field: str, merged: dict) -> str:
 
 # ── Nodes ─────────────────────────────────────────────────────────────────────
 
+# Palavras afirmativas da desambiguação de paciente. Usadas tanto na confirmação
+# da seleção (match por substring, contexto já confirmado) quanto na auto-seleção
+# pela consulta aguardando confirmação (match por palavra inteira — ver abaixo).
+_AFFIRMATIVE_WORDS = frozenset(
+    {"sim", "s", "yes", "y", "isso", "correto", "certo", "exato", "confirmado", "confirmo", "ok"}
+)
+
+
 async def collect_info_node(state: ConversationState, config: RunnableConfig) -> dict:
     collected = {
         "user_name": state.get("user_name"),
@@ -811,7 +819,7 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
                 last_human = (msg.content or "").strip().lower()
                 break
 
-        _affirmative = {"sim", "s", "yes", "y", "isso", "correto", "certo", "exato", "confirmado", "confirmo", "ok"}
+        _affirmative = _AFFIRMATIVE_WORDS
         _negative    = {"não", "nao", "no", "n", "errado", "incorreto", "outro", "outra"}
 
         # Implicit confirmation: the reply doesn't say "sim" but already names the
@@ -904,24 +912,69 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
     all_users = await get_users_by_phone(state["phone"])
 
     if len(all_users) > 1:
+        # ── Auto-seleção pela consulta que recebeu o lembrete de confirmação ──────
+        # Resposta afirmativa a um lembrete de véspera num número com vários
+        # pacientes: se exatamente UMA consulta do número está aguardando
+        # confirmação (lembrete de véspera enviado, ainda não confirmada, hoje ou
+        # amanhã), confirma essa direto, sem abrir o menu. Só vale para mensagem
+        # afirmativa — e o match é por palavra inteira, senão "s"/"ok" casariam
+        # dentro de outra palavra ("consulta"). Reaproveita o caminho normal
+        # (patient_agent → confirm_attendance) usado em número de um paciente só.
+        # Caso família de Souza Passos (5581998483157, 02/12/2026): Silvia e
+        # Daniela tinham consulta futura, só a da Silvia tinha lembrete — o menu
+        # dava empate e entrava em loop.
+        from app.database import get_supabase as _get_supabase
+        _user_ids = [u["id"] for u in all_users]
+        _last_human = ""
+        for _m in reversed(state.get("messages") or []):
+            if getattr(_m, "type", None) == "human":
+                _last_human = (getattr(_m, "content", "") or "").strip().lower()
+                break
+        _human_tokens = set(_re_mod.findall(r"\w+", _last_human))
+        if _AFFIRMATIVE_WORDS & _human_tokens:
+            try:
+                _tz = ZoneInfo("America/Recife")
+                _win_start = datetime.combine(datetime.now(_tz).date(), datetime.min.time(), _tz)
+                _win_end = _win_start + timedelta(days=2)
+                _client = await _get_supabase()
+                _await_res = await (
+                    _client.from_("appointments")
+                    .select("patient_id")
+                    .in_("patient_id", _user_ids)
+                    .eq("status", "scheduled")
+                    .not_.is_("reminder_day_before_sent_at", "null")
+                    .is_("confirmed_at", "null")
+                    .gte("start_time", _win_start.isoformat())
+                    .lt("start_time", _win_end.isoformat())
+                    .execute()
+                )
+                _awaiting_ids = {r["patient_id"] for r in (_await_res.data or [])}
+            except Exception:  # noqa: BLE001 — fail-open: segue para o menu
+                _awaiting_ids = set()
+            if len(_awaiting_ids) == 1:
+                all_users = [u for u in all_users if u["id"] in _awaiting_ids]
+
+    if len(all_users) > 1:
         # Auto-select the patient with a scheduled appointment — no disambiguation needed.
         from app.database import get_supabase as _get_supabase
-        import datetime as _dt
-        _client = await _get_supabase()
-        _now = _dt.datetime.now(_dt.timezone.utc).isoformat()
-        _user_ids = [u["id"] for u in all_users]
-        _appt_result = await (
-            _client.from_("appointments")
-            .select("patient_id")
-            .in_("patient_id", _user_ids)
-            .eq("status", "scheduled")
-            .gte("start_time", _now)
-            .execute()
-        )
-        _scheduled_user_ids = {r["patient_id"] for r in (_appt_result.data or [])}
-        _with_appt = [u for u in all_users if u["id"] in _scheduled_user_ids]
-        if len(_with_appt) == 1:
-            all_users = _with_appt
+        try:
+            _client = await _get_supabase()
+            _now = datetime.now(timezone.utc).isoformat()
+            _user_ids = [u["id"] for u in all_users]
+            _appt_result = await (
+                _client.from_("appointments")
+                .select("patient_id")
+                .in_("patient_id", _user_ids)
+                .eq("status", "scheduled")
+                .gte("start_time", _now)
+                .execute()
+            )
+            _scheduled_user_ids = {r["patient_id"] for r in (_appt_result.data or [])}
+            _with_appt = [u for u in all_users if u["id"] in _scheduled_user_ids]
+            if len(_with_appt) == 1:
+                all_users = _with_appt
+        except Exception:  # noqa: BLE001 — fail-open: segue para o menu
+            pass
 
     if len(all_users) == 1:
         u = all_users[0]
