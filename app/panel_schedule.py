@@ -277,3 +277,48 @@ async def month_status(doctor: str, year: int, month: int) -> list[dict]:
                 kind = "horario_extra"
         out.append({"date": ds, "kind": kind, "id": ids.get((ds, source))})
     return out
+
+
+async def week_availability(doctor: str, start_date: date) -> dict:
+    """Disponibilidade hora a hora de 7 dias a partir de start_date.
+
+    Só entram as horas da grade do dia (fora dela o painel desenha hachurado).
+    Status: blocked (fora das janelas efetivas; traz `id` da linha quando houver),
+    busy (consulta no Calendar cobrindo a hora, 2h marca as duas) ou free.
+    """
+    if doctor not in CALENDAR_IDS:
+        raise PanelInputError("médico inválido")
+    days = [start_date + timedelta(days=i) for i in range(7)]
+    ids: dict = {}
+    try:
+        ids = await so.month_row_ids(doctor, days[0], days[-1])
+    except Exception:
+        _logger.exception("painel: não consegui ids das exceções da semana")
+    calendar_id = CALENDAR_IDS[doctor]
+    service = await asyncio.to_thread(_service)
+    out: dict = {}
+    for d in days:
+        ds = d.isoformat()
+        grade_hours = sorted(_hours_of(_grade_windows(doctor, d)))
+        if not grade_hours:
+            out[ds] = []
+            continue
+        open_hours = _hours_of(_base_windows(doctor, d))
+        events = await asyncio.to_thread(_day_events, service, calendar_id, d)
+        busy: set[int] = set()
+        for e in events:
+            if e.get("summary") != BLOCK_SUMMARY:
+                busy |= _event_hours(e, d)
+        source = so.effective_source(doctor, ds)
+        slots = []
+        for h in grade_hours:
+            if h not in open_hours:
+                slot = {"hour": h, "status": "blocked"}
+                row_id = ids.get((ds, source))
+                if row_id:
+                    slot["id"] = row_id
+            else:
+                slot = {"hour": h, "status": "busy" if h in busy else "free"}
+            slots.append(slot)
+        out[ds] = slots
+    return out
