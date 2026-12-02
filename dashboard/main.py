@@ -530,6 +530,7 @@ async def api_agenda_week(doctor: str, start: date, username: str = Depends(veri
 
 @app.post("/api/agenda/block")
 async def api_agenda_block(body: BlockBody, username: str = Depends(verify_credentials)):
+    # Lote ignora reopen_holiday: reabrir feriado é sempre item único.
     if body.items:
         payload = {"doctor": body.doctor,
                    "items": [i.model_dump(mode="json", exclude_none=True) for i in body.items]}

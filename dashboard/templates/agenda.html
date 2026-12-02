@@ -315,6 +315,11 @@
   function selDay(s) { return st.sel[s]; }
   function isSlotPicked(s, h) { var e = st.sel[s]; return !!e && (e.full || e.hours.indexOf(h) >= 0); }
 
+  function weekDay(ds) {
+    var w = st.week[ds];
+    return {day_kind: w && w.day_kind || null, day_id: w && w.day_id || null, slots: (w && w.slots) || []};
+  }
+
   function renderWeek() {
     var start = mondayOf(st.cursor);
     var g = el('div', 'ag-grid week');
@@ -327,12 +332,21 @@
       b.appendChild(document.createTextNode(DOW[i]));
       b.appendChild(el('small', null, String(parse(ds).getDate())));
       b.setAttribute('aria-label', 'Dia ' + short(ds) + ', ações do dia');
+      var wd = weekDay(ds);
+      if (wd.day_kind) {
+        b.appendChild(el('span', 'ag-tag ' + wd.day_kind, KIND_LABEL[wd.day_kind] || wd.day_kind));
+        b.setAttribute('aria-label', 'Dia ' + short(ds) + ', ' + (KIND_LABEL[wd.day_kind] || wd.day_kind) + ', ações do dia');
+      }
       b.disabled = isPast(ds);
-      (function (dsv, btn) { btn.addEventListener('click', function () { dayClicked(dsv, btn); }); })(ds, b);
+      (function (dsv, btn, w) {
+        btn.addEventListener('click', function () {
+          dayClicked(dsv, btn, w.day_kind ? [{kind: w.day_kind, id: w.day_id}] : []);
+        });
+      })(ds, b, wd);
       g.appendChild(b);
     }
     var hours = {};
-    days.forEach(function (ds) { (st.week[ds] || []).forEach(function (s) { hours[s.hour] = true; }); });
+    days.forEach(function (ds) { weekDay(ds).slots.forEach(function (s) { hours[s.hour] = true; }); });
     var hl = Object.keys(hours).map(Number).sort(function (a, b) { return a - b; });
     if (!hl.length) {
       var wrap = el('div');
@@ -343,7 +357,8 @@
     hl.forEach(function (h) {
       g.appendChild(el('div', 'ag-tax', pad(h)));
       days.forEach(function (ds) {
-        var slot = (st.week[ds] || []).filter(function (s) { return s.hour === h; })[0];
+        var wd = weekDay(ds);
+        var slot = wd.slots.filter(function (s) { return s.hour === h; })[0];
         var b = el('button', 'ag-slot');
         b.type = 'button';
         var label = short(ds) + ' ' + pad(h) + 'h';
@@ -353,7 +368,13 @@
           b.classList.add('busy'); b.textContent = 'Consulta'; b.disabled = true; b.setAttribute('aria-label', label + ', consulta marcada');
         } else if (slot.status === 'blocked') {
           b.classList.add('blocked'); b.appendChild(icon('lock')); b.setAttribute('aria-label', label + ', bloqueado');
-          b.addEventListener('click', function () { slotMenu(ds, h, slot, b); });
+          // Só dá para remover por slot se houver id e o dia não for feriado
+          // (feriado se resolve no cabeçalho do dia, reabrindo).
+          if (slot.id && wd.day_kind !== 'feriado' && !isPast(ds)) {
+            b.addEventListener('click', function () { slotMenu(ds, h, slot, b); });
+          } else {
+            b.disabled = true;
+          }
         } else {
           b.classList.add('free'); b.appendChild(el('span', null, 'livre')); b.setAttribute('aria-label', label + ', livre');
           b.addEventListener('click', function () { slotMenu(ds, h, slot, b); });
@@ -462,6 +483,7 @@
 
   function slotMenu(ds, h, slot, anchor) {
     if (slot.status === 'blocked') {
+      if (!slot.id) return;
       return openMenu(anchor, title(ds, h), [{icon: 'unlock', label: 'Remover exceção', danger: true, run: function () { doUnblock(slot.id); }}]);
     }
     if (st.multi) { toggleHour(ds, h); return; }

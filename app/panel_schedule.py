@@ -272,6 +272,28 @@ async def handle_unblock(body: dict) -> tuple[int, dict]:
     return 200, {"ok": True}
 
 
+def _day_kind(doctor: str, d: date, ids: dict) -> tuple[str | None, str | None]:
+    """Classificação de nível de dia (kind, id da linha vencedora); (None, None) sem exceção."""
+    ds = d.isoformat()
+    wins = so.effective_override(doctor, ds)
+    if wins is None:
+        return None, None
+    source = so.effective_source(doctor, ds)
+    if source == "holiday":
+        kind = "feriado"
+    else:
+        eff, grade = _hours_of(wins), _hours_of(_grade_windows(doctor, d))
+        if not eff:
+            kind = "dia_bloqueado"
+        elif eff < grade:
+            kind = "bloqueio_parcial"
+        elif eff == grade:
+            kind = "reaberto"
+        else:
+            kind = "horario_extra"
+    return kind, ids.get((ds, source))
+
+
 async def month_status(doctor: str, year: int, month: int) -> list[dict]:
     """Datas do mês com exceção efetiva: {date, kind, id}. Só cache + grade (sem Calendar).
 
@@ -293,30 +315,19 @@ async def month_status(doctor: str, year: int, month: int) -> list[dict]:
     for day in range(1, last + 1):
         d = date(year, month, day)
         ds = d.isoformat()
-        wins = so.effective_override(doctor, ds)
-        if wins is None:
+        kind, row_id = _day_kind(doctor, d, ids)
+        if kind is None:
             continue
-        source = so.effective_source(doctor, ds)
-        if source == "holiday":
-            kind = "feriado"
-        else:
-            eff, grade = _hours_of(wins), _hours_of(_grade_windows(doctor, d))
-            if not eff:
-                kind = "dia_bloqueado"
-            elif eff < grade:
-                kind = "bloqueio_parcial"
-            elif eff == grade:
-                kind = "reaberto"
-            else:
-                kind = "horario_extra"
-        out.append({"date": ds, "kind": kind, "id": ids.get((ds, source))})
+        out.append({"date": ds, "kind": kind, "id": row_id})
     return out
 
 
 async def week_availability(doctor: str, start_date: date) -> dict:
     """Disponibilidade hora a hora de 7 dias a partir de start_date.
 
-    Só entram as horas da grade do dia (fora dela o painel desenha hachurado).
+    Cada dia: {day_kind, day_id, slots}. day_kind/day_id seguem a mesma classificação
+    do month_status (None sem exceção). Só entram as horas da grade do dia (fora dela
+    o painel desenha hachurado).
     Status: blocked (fora das janelas efetivas; traz `id` da linha quando houver),
     busy (consulta no Calendar cobrindo a hora, 2h marca as duas) ou free.
     """
@@ -333,9 +344,10 @@ async def week_availability(doctor: str, start_date: date) -> dict:
     out: dict = {}
     for d in days:
         ds = d.isoformat()
+        day_kind, day_id = _day_kind(doctor, d, ids)
         grade_hours = sorted(_hours_of(_grade_windows(doctor, d)))
         if not grade_hours:
-            out[ds] = []
+            out[ds] = {"day_kind": day_kind, "day_id": day_id, "slots": []}
             continue
         open_hours = _hours_of(_base_windows(doctor, d))
         events = await asyncio.to_thread(_day_events, service, calendar_id, d)
@@ -354,5 +366,5 @@ async def week_availability(doctor: str, start_date: date) -> dict:
             else:
                 slot = {"hour": h, "status": "busy" if h in busy else "free"}
             slots.append(slot)
-        out[ds] = slots
+        out[ds] = {"day_kind": day_kind, "day_id": day_id, "slots": slots}
     return out

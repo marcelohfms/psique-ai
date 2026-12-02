@@ -282,7 +282,9 @@ async def test_week_availability_marks_free_busy_blocked():
          patch.object(so, "month_row_ids", AsyncMock(return_value={(MON, "panel"): "row-7"})):
         out = await ps.week_availability("julio", __import__("datetime").date(2026, 12, 7))
     assert len(out) == 7
-    mon = {s["hour"]: s for s in out[MON]}
+    mon = {s["hour"]: s for s in out[MON]["slots"]}
+    assert out[MON]["day_kind"] == "bloqueio_parcial" and out[MON]["day_id"] == "row-7"
+    assert out["2026-12-08"] == {"day_kind": None, "day_id": None, "slots": []}
     assert sorted(mon) == [9, 10, 11, 14, 15, 16, 17]
     assert mon[9]["status"] == "busy" and mon[10]["status"] == "busy"
     assert mon[11] == {"hour": 11, "status": "blocked", "id": "row-7"}
@@ -297,7 +299,24 @@ async def test_week_day_off_has_no_slots():
          patch.object(ps, "_grade_windows", return_value=[]), \
          patch.object(so, "month_row_ids", AsyncMock(return_value={})):
         out = await ps.week_availability("julio", dt.date(2026, 12, 7))
-    assert out["2026-12-13"] == [] and len(out) == 7
+    assert out["2026-12-13"] == {"day_kind": None, "day_id": None, "slots": []} and len(out) == 7
+
+
+async def test_week_day_kind_holiday_and_reopened():
+    import datetime as dt
+    so._CACHE["julio"] = {
+        "2026-12-07": [("holiday", [])],
+        "2026-12-08": [("panel", GRADE)],  # reaberto
+    }
+    ids = {("2026-12-07", "holiday"): "h7", ("2026-12-08", "panel"): "p8"}
+    with patch.object(ps, "_service", return_value=MagicMock()), \
+         patch.object(ps, "_day_events", return_value=[]), \
+         patch.object(ps, "_grade_windows", return_value=GRADE), \
+         patch.object(so, "month_row_ids", AsyncMock(return_value=ids)):
+        out = await ps.week_availability("julio", dt.date(2026, 12, 7))
+    assert (out["2026-12-07"]["day_kind"], out["2026-12-07"]["day_id"]) == ("feriado", "h7")
+    assert all(s["status"] == "blocked" for s in out["2026-12-07"]["slots"])
+    assert (out["2026-12-08"]["day_kind"], out["2026-12-08"]["day_id"]) == ("reaberto", "p8")
 
 
 @pytest.mark.asyncio
