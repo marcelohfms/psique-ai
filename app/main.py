@@ -238,8 +238,12 @@ async def lifespan(app: FastAPI):
 
     async with _graph_lifespan(app):
         await start_scheduler()
-        from app.schedule_overrides import refresh_cache, start_refresh_loop
+        from app.schedule_overrides import cache_size, refresh_cache, start_refresh_loop
         await refresh_cache()
+        if cache_size() == 0:
+            logger.warning(
+                "schedule_overrides cache subiu vazio — exceções/feriados podem não valer até o próximo refresh"
+            )
         overrides_task = asyncio.create_task(start_refresh_loop())
         # Rede de segurança contra mensagem muda perdida no buffer. In-process: a
         # varredura reprocessa via process_message, que depende do grafo (com o

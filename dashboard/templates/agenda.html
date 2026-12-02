@@ -439,12 +439,13 @@
     if (restoreFocus && menuOpener && document.body.contains(menuOpener)) menuOpener.focus();
     menuOpener = null;
   }
-  function openMenu(anchor, title, actions) {
+  function openMenu(anchor, title, actions, note) {
     closeMenu();
     menuOpener = anchor;
     var m = el('div', 'ag-menu');
     m.setAttribute('role', 'menu');
     m.appendChild(el('div', 't', title));
+    if (note) m.appendChild(el('div', 'ag-note', note));
     actions.forEach(function (a) {
       var b = el('button', a.danger ? 'danger' : '');
       b.type = 'button'; b.setAttribute('role', 'menuitem');
@@ -484,7 +485,7 @@
   function slotMenu(ds, h, slot, anchor) {
     if (slot.status === 'blocked') {
       if (!slot.id) return;
-      return openMenu(anchor, title(ds, h), [{icon: 'unlock', label: 'Remover exceção', danger: true, run: function () { doUnblock(slot.id); }}]);
+      return openMenu(anchor, title(ds, h), [{icon: 'unlock', label: 'Remover bloqueio do dia', danger: true, run: function () { doUnblock(slot.id); }}], 'Isto remove o bloqueio do dia inteiro, não só deste horário.');
     }
     if (st.multi) { toggleHour(ds, h); return; }
     openMenu(anchor, title(ds, h), [
@@ -557,6 +558,10 @@
     render();
   }
   function toggleDay(ds, forceAdd) {
+    if (weekDay(ds).day_kind === 'feriado' || (st.month || []).some(function (r) { return r.date === ds && r.kind === 'feriado'; })) {
+      say('Feriado já está bloqueado. Para mudar, use o cabeçalho do dia e reabra.', 'err');
+      return;
+    }
     if (st.sel[ds] && st.sel[ds].full && !forceAdd) delete st.sel[ds];
     else st.sel[ds] = {full: true, hours: []};
     render();

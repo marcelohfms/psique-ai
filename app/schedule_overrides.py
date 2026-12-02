@@ -55,6 +55,11 @@ async def start_refresh_loop(interval_s: int = 60) -> None:
         await refresh_cache()
 
 
+def cache_size() -> int:
+    """Total de datas com exceção no cache (todos os médicos)."""
+    return sum(len(d) for d in _CACHE.values())
+
+
 def effective_override(doctor_key: str, date_str: str) -> list[Window] | None:
     entries = _CACHE.get(doctor_key, {}).get(date_str)
     if not entries:
