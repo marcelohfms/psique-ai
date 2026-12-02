@@ -24,7 +24,14 @@ async def main():
 
     from app.google_calendar import get_available_slots
     from app.graph.tools import _get_doctor_calendar_id
+    from app.schedule_overrides import refresh_cache
     from zoneinfo import ZoneInfo
+
+    # Os bloqueios/liberações feitos pelo painel vivem na tabela schedule_overrides
+    # e só são aplicados via cache em memória. A Eva popula esse cache no start;
+    # este script roda sozinho, então precisa carregá-lo antes de buscar os slots,
+    # senão ignora todo bloqueio do painel e oferece horário já bloqueado.
+    await refresh_cache()
 
     TZ = ZoneInfo("America/Recife")
     calendar_id = await _get_doctor_calendar_id(args.doctor)
