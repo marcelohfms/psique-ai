@@ -3520,24 +3520,27 @@ async def patient_agent_node(state: ConversationState, config: RunnableConfig) -
         for _m in clean_messages[-6:]
         if getattr(_m, "type", "") == "ai"
     )
-    # Do NOT re-fire the guard if confirm_appointment was already called successfully
-    # in this conversation (prevents double-booking when patient sends a non-affirmative
-    # gesture like 🙏 that the LLM interprets as confirmation and books the slot).
-    _already_confirmed = any(
+    # Sinal determinístico de que uma consulta ACABOU de ser registrada neste
+    # trecho da conversa: a tool confirm_appointment devolve o marcador de sucesso
+    # AGENDAMENTO_OK / AGENDAMENTO_TAXA_DISPENSADA / AGENDAMENTO_CORTESIA numa
+    # ToolMessage. A checagem antiga procurava a palavra "registrada" numa
+    # ToolMessage, mas ela só aparece no texto ao paciente (AIMessage), nunca no
+    # resultado da tool — então nunca casava e a trava abaixo disparava mesmo DEPOIS
+    # do agendamento, fazendo a Eva repetir o resumo "Só confirmar antes de
+    # registrar... Posso confirmar?" num "Sim" atrasado (caso Wallace,
+    # 5583996910132, 02/12/2026). Olhamos só a janela recente para um agendamento
+    # antigo, lá atrás numa conversa longa, não suprimir uma confirmação nova.
+    _BOOKING_OK_RE = _re_marker.compile(r"AGENDAMENTO_(?:OK|TAXA_DISPENSADA|CORTESIA)")
+    _recently_booked = any(
         getattr(_m, "type", "") == "tool"
-        and "registrada" in (getattr(_m, "content", "") or "").lower()
-        and any(
-            tc.get("name") == "confirm_appointment"
-            for ai_m in clean_messages
-            if getattr(ai_m, "type", "") == "ai"
-            for tc in (getattr(ai_m, "tool_calls", None) or [])
-        )
-        for _m in clean_messages
+        and bool(_BOOKING_OK_RE.search(getattr(_m, "content", "") or ""))
+        for _m in clean_messages[-6:]
     )
+    _affirmative_reply = any(w in _last_human_content for w in _AFFIRMATIVE)
     _awaiting_confirm = (
         _summary_in_recent_ai
-        and any(w in _last_human_content for w in _AFFIRMATIVE)
-        and not _already_confirmed
+        and _affirmative_reply
+        and not _recently_booked
     )
     if _awaiting_confirm:
         _confirm_instruction = (
@@ -3549,6 +3552,17 @@ async def patient_agent_node(state: ConversationState, config: RunnableConfig) -
             "Apenas chame confirm_appointment agora.\n\n"
         )
         system_prompt = _confirm_instruction + system_prompt
+    elif _summary_in_recent_ai and _affirmative_reply and _recently_booked:
+        # A consulta já foi registrada e o paciente só está reforçando o "sim".
+        # Sem isto, a Eva repete o resumo e pergunta "Posso confirmar?" de novo.
+        _already_done_instruction = (
+            "⚠️ ATENÇÃO: A CONSULTA JÁ FOI REGISTRADA nesta conversa (veja a confirmação acima). "
+            "O paciente está apenas reforçando o 'sim'. NÃO repita o resumo \"Só confirmar antes de registrar\" "
+            "e NÃO pergunte \"Posso confirmar o agendamento?\" de novo. NÃO chame confirm_appointment nem "
+            "get_available_slots. Responda em uma frase curta que a consulta já está registrada e, se a taxa "
+            "de reserva ainda não foi paga, lembre do pagamento.\n\n"
+        )
+        system_prompt = _already_done_instruction + system_prompt
 
     # When we just transitioned from collect_info in the same turn, tell the agent
     # exactly what the user was trying to do so it doesn't get distracted by
