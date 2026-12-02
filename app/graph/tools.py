@@ -3059,25 +3059,48 @@ def _document_success_message(document_type: str, is_controlled: bool) -> str:
     )
 
 
-def _document_patient_disambiguation_message(names: str) -> str:
+def _document_patient_disambiguation_message(self_patient_name: str | None) -> str:
     """Retorno de request_document quando o contato tem vários pacientes e não dá
     para saber de QUAL deles é o documento.
 
-    Sem isso a tool caía em state["patient_name"], que num contato multi-paciente
-    costuma ser o próprio contato e não o paciente da consulta: o pai Leandro
-    (5581999734009) pediu a nota fiscal da consulta da filha Catarina duas vezes
-    (09 e 14/10/2026) e as duas saíram no nome DELE — inclusive depois de ele
-    digitar "Paciente Catarina Vitória Silva dos Anjos", porque a tool não tinha
-    como receber esse nome. Os nomes citados aqui são todos pacientes DESTE
-    contato (get_users_by_phone), então é seguro listá-los."""
+    PRIVACIDADE: nunca lista nem cita o nome de OUTRO paciente do contato. Soltar os
+    nomes completos de todos os pacientes vinculados a um número expõe dado de
+    terceiros a quem escreveu — caso Natalia (558196332827, 02/12/2026): ao pedir
+    uma receita, a Eva devolvia "Natalia, Leticia ou Leonardo?" com os nomes
+    inteiros. Em vez disso:
+      - quando quem escreve também é paciente (self_patient_name preenchido), a Eva
+        oferece "é pra você mesma?" e, se for pra outra pessoa, pede o nome completo
+        sem citar ninguém;
+      - quando quem escreve não é paciente (só cuida de outros), a Eva pede direto o
+        nome completo do paciente, sem lista.
+    O único nome que aparece aqui é o do PRÓPRIO contato (self_patient_name), que
+    pode ser dito a ele; nunca o de um terceiro. Espelha o cuidado que
+    register_payment já tem (_payment_disambiguation_prompt/_payment_need_fullname_prompt).
+
+    Caso que motivou a resolução por paciente: o pai Leandro (5581999734009) pediu a
+    nota fiscal da consulta da filha Catarina 09 e 14/10/2026 e as duas saíram no
+    nome DELE — por isso a tool pede singularizar antes de gravar."""
+    base_tail = (
+        "NADA foi registrado. Assim que o paciente responder, chame request_document "
+        "DE NOVO com patient_name_override=[nome completo do paciente], mantendo "
+        "document_type, patient_email e os dados do responsável financeiro. NUNCA "
+        "cite nem liste o nome de outro paciente deste contato. NUNCA diga que o "
+        "documento foi solicitado/registrado antes de uma chamada de request_document "
+        "retornar sucesso."
+    )
+    if self_patient_name:
+        return (
+            "[INSTRUÇÃO INTERNA — NÃO ENVIE AO PACIENTE] Este contato é paciente e "
+            "também cuida de outros pacientes. Pergunte se o documento é para ela "
+            "mesma (ofereça 'é pra você mesma?') ou para outro paciente. Se for para "
+            f"ela mesma, chame com patient_name_override=\"{self_patient_name}\". Se "
+            "for para outro paciente, peça o NOME COMPLETO dele, sem citar nomes. "
+            + base_tail
+        )
     return (
-        f"[INSTRUÇÃO INTERNA — NÃO ENVIE AO PACIENTE] Este contato tem mais de um "
-        f"paciente ({names}). NADA foi registrado. Pergunte ao paciente para qual "
-        "deles é o documento e, assim que ele responder, chame request_document DE "
-        "NOVO com patient_name_override=[nome completo do paciente escolhido], "
-        "mantendo document_type, patient_email e os dados do responsável financeiro. "
-        "NUNCA diga que o documento foi solicitado/registrado antes de uma chamada "
-        "de request_document retornar sucesso."
+        "[INSTRUÇÃO INTERNA — NÃO ENVIE AO PACIENTE] Este contato cuida de mais de um "
+        "paciente. Pergunte para QUAL paciente é o documento e peça o NOME COMPLETO, "
+        "sem citar nem listar nomes. " + base_tail
     )
 
 
@@ -3176,11 +3199,15 @@ async def register_document_request(
             resolved = _match_patient_by_name(all_users, patient_name_override)
         if resolved is None:
             # Multi-paciente sem conseguir singularizar um: não adivinha (gravaria
-            # no contato por padrão). Pede o nome e não registra nada.
-            names = ", ".join(
-                u.get("patient_name") or u.get("name") or "Paciente" for u in all_users
+            # no contato por padrão). Pede o nome e não registra nada. PRIVACIDADE:
+            # não lista os nomes dos pacientes (vazaria dado de terceiro a quem
+            # escreveu). Só passa o nome do PRÓPRIO contato, quando ele é paciente
+            # (is_patient), para a Eva oferecer "é pra você mesma?".
+            _self = next((u for u in all_users if u.get("is_patient")), None)
+            _self_name = (
+                (_self.get("patient_name") or _self.get("name")) if _self else None
             )
-            return _document_patient_disambiguation_message(names)
+            return _document_patient_disambiguation_message(_self_name)
     elif len(all_users) == 1:
         resolved = all_users[0]
 
