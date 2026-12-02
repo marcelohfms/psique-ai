@@ -1414,6 +1414,10 @@ async function savePatient(pid) {
     modality_restriction: val("p_modality") || null,
     age_exception: chk("p_age_exc"), custom_price: numOrNull("p_price"),
     booking_fee_waived: chk("p_fee_waived"),
+    address_zip: val("p_addr_zip"), address_street: val("p_addr_street"),
+    address_number: val("p_addr_number"), address_complement: val("p_addr_complement"),
+    address_neighborhood: val("p_addr_neighborhood"), address_city: val("p_addr_city"),
+    address_state: val("p_addr_state"),
   }});
   const body = await r.json().catch(() => ({}));
   if (!r.ok) { alert("Erro ao salvar."); return; }
@@ -1463,6 +1467,18 @@ function renderForms(patient, returnReminder, evaOff) {
         ${checkbox("Paciente retornante", "p_returning", patient.is_returning_patient)}
         ${checkbox("Exceção de idade", "p_age_exc", patient.age_exception)}
         ${checkbox("Taxa de reserva sempre isenta", "p_fee_waived", patient.booking_fee_waived)}
+      </div>
+      <div class="flex flex-col gap-3 pt-3" style="border-top: 1px solid var(--soft)">
+        <span class="cap">Endereço (para receita)</span>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ${field("CEP", "p_addr_zip", patient.address_zip)}
+          ${field("Rua", "p_addr_street", patient.address_street)}
+          ${field("Número", "p_addr_number", patient.address_number)}
+          ${field("Complemento", "p_addr_complement", patient.address_complement)}
+          ${field("Bairro", "p_addr_neighborhood", patient.address_neighborhood)}
+          ${field("Cidade", "p_addr_city", patient.address_city)}
+          ${field("UF", "p_addr_state", patient.address_state)}
+        </div>
       </div>
       <button type="button" onclick="savePatient('${patient.id}')" class="btn btn-primary self-end">Salvar ficha</button>
     </section>

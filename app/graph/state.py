@@ -43,6 +43,16 @@ class ConversationState(TypedDict):
     referral_professional: str | None  # profissional que encaminhou (apenas novos pacientes)
     medication_note: str | None      # medicação solicitada (apenas para receitas)
 
+    # Endereço do paciente (para emissão de receita)
+    address_raw: str | None          # texto cru do endereço, como o paciente enviou
+    address_zip: str | None          # CEP
+    address_street: str | None       # rua/logradouro
+    address_number: str | None       # número
+    address_complement: str | None   # complemento
+    address_neighborhood: str | None # bairro
+    address_city: str | None         # cidade
+    address_state: str | None        # estado (UF)
+
     # Dados do responsável financeiro (para nota fiscal — pode ser diferente do paciente)
     financial_name: str | None
     financial_cpf: str | None

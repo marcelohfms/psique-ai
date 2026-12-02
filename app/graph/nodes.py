@@ -8,6 +8,7 @@ from langchain_core.runnables import RunnableConfig
 
 from app.graph.state import ConversationState
 from app.graph.schemas import CollectInfoOutput
+from app.cep import lookup_cep, _normalize_cep
 from app.graph.tools import (
     get_available_slots, confirm_appointment,
     cancel_appointment, cancel_all_appointments, reschedule_appointment, mark_reschedule_in_progress,
@@ -1871,6 +1872,24 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
 
     result: CollectInfoOutput = await _get_collect_llm().ainvoke(messages)
 
+    # Consulta de CEP: quando o paciente manda o CEP, a base oficial dos Correios
+    # é mais confiável que a separação feita pela LLM. Preenche rua/bairro/cidade/
+    # estado com o valor oficial (o número e o complemento vêm do paciente). Falha
+    # ou CEP inexistente devolve None e cai na separação que a própria LLM fez —
+    # endereço nunca trava o cadastro.
+    # Só consulta quando o CEP é novo nesta conversa. A LLM re-extrai o CEP do
+    # histórico a cada turno; sem essa checagem, cada turno restante do cadastro
+    # esperaria a rede (até ~10s com o fallback) à toa. Compara normalizado para
+    # "50000-000" e "50000000" contarem como o mesmo CEP.
+    _new_cep = _normalize_cep(result.address_zip)
+    if _new_cep and _new_cep != _normalize_cep(state.get("address_zip") or ""):
+        _cep_data = await lookup_cep(result.address_zip)
+        if _cep_data:
+            result.address_street = _cep_data.get("address_street") or result.address_street
+            result.address_neighborhood = _cep_data.get("address_neighborhood") or result.address_neighborhood
+            result.address_city = _cep_data.get("address_city") or result.address_city
+            result.address_state = _cep_data.get("address_state") or result.address_state
+
     # Only show parse error if the LLM provided a non-empty string that failed validation.
     birth_date_invalid = (
         result.birth_date_parse_failed
@@ -1942,6 +1961,8 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
         "birth_date", "patient_cpf", "guardian_relationship", "guardian_name", "guardian_cpf",
         "is_returning_patient", "preferred_doctor", "patient_email",
         "consultation_reason", "referral_professional", "medication_note",
+        "address_raw", "address_zip", "address_street", "address_number",
+        "address_complement", "address_neighborhood", "address_city", "address_state",
     ]:
         val = getattr(result, field, None)
         if val is None:
@@ -2099,7 +2120,7 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
         ):
             _final_patient_name = None
         try:
-            _final_id = await upsert_user(state["phone"], {
+            _final_payload = {
                 "name": merged.get("user_name"),
                 "patient_name": _final_patient_name,
                 "age": merged.get("patient_age"),
@@ -2115,7 +2136,18 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
                 "consultation_reason": merged.get("consultation_reason"),
                 "referral_professional": merged.get("referral_professional"),
                 "active": True,
-            }, user_id=state.get("user_db_id"))
+            }
+            # Endereço: só grava a parte que foi coletada. Mandar None aqui apagaria
+            # um endereço já gravado de um paciente retornante que fecha o cadastro
+            # sem falar de endereço nesta conversa.
+            for _addr_key in (
+                "address_raw", "address_zip", "address_street", "address_number",
+                "address_complement", "address_neighborhood", "address_city", "address_state",
+            ):
+                _addr_val = merged.get(_addr_key)
+                if _addr_val is not None:
+                    _final_payload[_addr_key] = _addr_val
+            _final_id = await upsert_user(state["phone"], _final_payload, user_id=state.get("user_db_id"))
             # A reconciliação de retornante pode devolver um id diferente do
             # enviado (cadastro existente sob outro telefone) — ver _extract_and_ask.
             if _final_id and _final_id != state.get("user_db_id"):
@@ -2146,6 +2178,14 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
             for state_key, db_key in (
                 ("consultation_reason", "consultation_reason"),
                 ("referral_professional", "referral_professional"),
+                ("address_raw", "address_raw"),
+                ("address_zip", "address_zip"),
+                ("address_street", "address_street"),
+                ("address_number", "address_number"),
+                ("address_complement", "address_complement"),
+                ("address_neighborhood", "address_neighborhood"),
+                ("address_city", "address_city"),
+                ("address_state", "address_state"),
             )
             if update.get(state_key) is not None
             and update[state_key] != state.get(state_key)

@@ -314,6 +314,15 @@ que para essa faixa etária o médico disponível é o Dr. Júlio e defina prefe
 Se a idade for 12 anos ou mais, use EXATAMENTE esta frase: \
 "Você tem preferência pelo Dr. Júlio ou pela Dra. Bruna?"
 11. patient_email          — e-mail para contato
+11b. endereço              — endereço do paciente (para emissão de receita). \
+Pergunte depois do e-mail, em UMA mensagem só: "Por fim, preciso do seu endereço para emissão de receitas. \
+Pode me passar o CEP e o número (e complemento, se tiver)?". \
+Quando o paciente mandar o CEP, preencha address_zip; ponha o número em address_number e o complemento em address_complement. \
+O sistema consulta o CEP e completa rua, bairro, cidade e estado — você NÃO precisa adivinhar essas partes. \
+Se o paciente não souber o CEP ou mandar o endereço por extenso, separe o que conseguir em address_street, \
+address_number, address_complement, address_neighborhood, address_city e address_state. \
+SEMPRE guarde em address_raw o texto do endereço exatamente como o paciente enviou. \
+Endereço é opcional: se o paciente não quiser informar, aceite e siga, NÃO trave o cadastro por isso.
 12. consultation_reason    — motivo da consulta \
 — pergunte SOMENTE se is_returning_patient=false (primeira consulta); caso contrário pule.
 13. referral_professional  — nome do profissional que encaminhou \

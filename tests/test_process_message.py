@@ -44,6 +44,19 @@ def test_collect_info_output_rejects_unparseable_date():
     assert obj.birth_date is None
 
 
+def test_collect_info_output_accepts_address_parts():
+    from app.graph.schemas import CollectInfoOutput
+    o = CollectInfoOutput(
+        reply="ok", address_raw="Rua X 123 Boa Viagem Recife PE 50000000",
+        address_zip="50000000", address_number="123", address_complement="apto 10",
+        address_street="Rua X", address_neighborhood="Boa Viagem",
+        address_city="Recife", address_state="PE",
+    )
+    assert o.address_zip == "50000000"
+    assert o.address_city == "Recife"
+    assert o.address_raw.startswith("Rua X")
+
+
 @pytest.mark.parametrize("raw,expected", [
     ("15/01/85",   "15/01/1985"),   # 2-digit year slash
     ("15-01-85",   "15/01/1985"),   # 2-digit year dash
@@ -90,6 +103,119 @@ async def test_collect_info_node_overrides_reply_on_invalid_birth_date():
     sent_text = mock_send.call_args[0][1]
     assert "dd/mm/aaaa" in sent_text
     assert "Anotei" not in sent_text  # original reply must not be sent
+
+
+async def test_collect_info_node_fills_address_from_cep():
+    """Quando o paciente manda CEP e número, a Eva consulta o CEP e grava rua,
+    bairro, cidade e estado da base oficial, mantendo o número do paciente."""
+    from app.graph.nodes import collect_info_node
+    from app.graph.schemas import CollectInfoOutput
+
+    result = CollectInfoOutput(
+        reply="Perfeito, tudo anotado!",
+        is_complete=True,
+        address_zip="50000-000", address_number="123",
+    )
+    state = {
+        "phone": PHONE,
+        "messages": [HumanMessage(content="meu CEP é 50000-000, número 123")],
+        "user_name": "Maria Silva",
+        "patient_email": "maria@example.com",
+        "birth_date": "01/01/1990",
+        "patient_age": 35,
+        "preferred_doctor": "bruna",
+        "is_patient": True,
+    }
+    official = {"address_street": "Rua X", "address_neighborhood": "Boa Viagem",
+               "address_city": "Recife", "address_state": "PE"}
+    with patch("app.graph.nodes._get_collect_llm") as mock_llm_fn, \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock), \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock), \
+         patch("app.graph.nodes.log_event", new_callable=AsyncMock), \
+         patch("app.graph.nodes.lookup_cep", new_callable=AsyncMock, return_value=official) as mock_cep, \
+         patch("app.graph.nodes.upsert_user", new_callable=AsyncMock, return_value="pid") as mock_up, \
+         patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=[]):
+        mock_llm = MagicMock()
+        mock_llm.ainvoke = AsyncMock(return_value=result)
+        mock_llm_fn.return_value = mock_llm
+        await collect_info_node(state, {})
+
+    mock_cep.assert_awaited_once()
+    payload = mock_up.call_args[0][1]
+    assert payload["address_street"] == "Rua X"
+    assert payload["address_city"] == "Recife"
+    assert payload["address_state"] == "PE"
+    assert payload["address_number"] == "123"
+    assert payload["address_zip"] == "50000-000"
+
+
+async def test_collect_info_node_address_without_cep():
+    """Sem CEP, a Eva não consulta nada e grava as partes que a LLM separou do
+    endereço por extenso; o cadastro não trava."""
+    from app.graph.nodes import collect_info_node
+    from app.graph.schemas import CollectInfoOutput
+
+    result = CollectInfoOutput(
+        reply="Qual o número da casa?",
+        is_complete=False,
+        address_raw="Rua das Flores, Centro, Recife PE",
+        address_street="Rua das Flores", address_neighborhood="Centro",
+        address_city="Recife", address_state="PE",
+    )
+    state = {
+        "phone": PHONE,
+        "messages": [HumanMessage(content="moro na Rua das Flores, Centro, Recife PE")],
+        "birth_date": None,
+    }
+    with patch("app.graph.nodes._get_collect_llm") as mock_llm_fn, \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock), \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock), \
+         patch("app.graph.nodes.log_event", new_callable=AsyncMock), \
+         patch("app.graph.nodes.lookup_cep", new_callable=AsyncMock, return_value=None) as mock_cep, \
+         patch("app.graph.nodes.upsert_user", new_callable=AsyncMock, return_value="pid") as mock_up, \
+         patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=[]):
+        mock_llm = MagicMock()
+        mock_llm.ainvoke = AsyncMock(return_value=result)
+        mock_llm_fn.return_value = mock_llm
+        await collect_info_node(state, {})
+
+    mock_cep.assert_not_awaited()
+    assert mock_up.await_count >= 1
+    payload = mock_up.call_args[0][1]
+    assert payload["address_street"] == "Rua das Flores"
+    assert payload["address_city"] == "Recife"
+
+
+async def test_collect_info_node_skips_cep_when_unchanged():
+    """O CEP não é reconsultado em todo turno. Depois de uma vez, só reconsulta se
+    o CEP mudou — senão cada turno seguinte do cadastro espera a rede à toa."""
+    from app.graph.nodes import collect_info_node
+    from app.graph.schemas import CollectInfoOutput
+
+    result = CollectInfoOutput(
+        reply="Qual o médico de preferência?",
+        is_complete=False,
+        address_zip="50000-000",  # mesmo CEP (forma mascarada) que já está no estado
+    )
+    state = {
+        "phone": PHONE,
+        "messages": [HumanMessage(content="pode ser a Dra. Bruna")],
+        "birth_date": None,
+        "address_zip": "50000000",  # já gravado num turno anterior
+    }
+    with patch("app.graph.nodes._get_collect_llm") as mock_llm_fn, \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock), \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock), \
+         patch("app.graph.nodes.log_event", new_callable=AsyncMock), \
+         patch("app.graph.nodes.lookup_cep", new_callable=AsyncMock, return_value={}) as mock_cep, \
+         patch("app.graph.nodes.upsert_user", new_callable=AsyncMock, return_value="pid"), \
+         patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=[]):
+        mock_llm = MagicMock()
+        mock_llm.ainvoke = AsyncMock(return_value=result)
+        mock_llm_fn.return_value = mock_llm
+        await collect_info_node(state, {})
+
+    mock_cep.assert_not_awaited()
 
 
 async def test_collect_info_prompt_includes_current_date():

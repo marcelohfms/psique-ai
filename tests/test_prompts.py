@@ -6,6 +6,13 @@ from app.graph.prompts import (
 )
 
 
+def test_collect_prompt_asks_for_address():
+    from app.graph.prompts import COLLECT_SYSTEM
+    low = COLLECT_SYSTEM.lower()
+    assert "cep" in low
+    assert "endereço" in low or "endereco" in low
+
+
 def test_booking_rule_has_managed_patient_rule():
     # A regra do agendamento é injetada nos dois prompts via {booking_fee_rule}.
     assert "{booking_fee_rule}" in EXISTING_PATIENT_SYSTEM

@@ -620,6 +620,10 @@ _PATIENT_FIELDS = {
     "is_returning_patient", "modality_restriction", "age_exception", "custom_price",
     "financial_name", "financial_cpf", "financial_email", "social_name",
     "booking_fee_waived",
+    # Endereço do paciente (para receita). address_raw fica de fora: é só a rede
+    # de segurança gravada pela Eva, a atendente edita só as partes separadas.
+    "address_zip", "address_street", "address_number", "address_complement",
+    "address_neighborhood", "address_city", "address_state",
 }
 _LINK_FIELDS = {"is_self", "relationship"}  # a UI não edita mais `role` (Task 11 review)
 _RETURN_FIELDS = {"next_return_date"}
