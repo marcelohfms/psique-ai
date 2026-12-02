@@ -46,3 +46,13 @@ def test_booking_fee_waived_in_patient_fields_whitelist():
     em silêncio e o salvamento pelo painel não persistiria.
     """
     assert "booking_fee_waived" in _PATIENT_FIELDS
+
+
+def test_address_fields_in_patient_whitelist():
+    """As sete partes editáveis do endereço entram na whitelist para a atendente
+    salvar pela ficha. address_raw fica DE FORA de propósito: é só a rede de
+    segurança, a atendente não edita o texto cru."""
+    editable = {"address_zip", "address_street", "address_number", "address_complement",
+                "address_neighborhood", "address_city", "address_state"}
+    assert editable.issubset(_PATIENT_FIELDS)
+    assert "address_raw" not in _PATIENT_FIELDS
