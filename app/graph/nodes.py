@@ -3345,8 +3345,14 @@ async def patient_agent_node(state: ConversationState, config: RunnableConfig) -
             _suffix = date_suffix_pt(dt.date(), _now_recife.date())
             # Prefix with the patient name — the contact may manage several patients,
             # so the LLM must not assume the appointment belongs to the active one.
+            # O parentesco ao lado do nome (ex.: "Helder Siqueira Maciel (pai)") deixa
+            # a Eva ligar "a consulta é pro meu pai" ao paciente da consulta e confirmar
+            # que já está no nome certo, em vez de oferecer transferir/reagendar algo que
+            # já está correto (caso Helder, 02/12/2026 — pai e filho homônimos).
             _pname = (apt.get("patient_name") or "").strip()
-            _who = f"{_pname} — " if _pname else ""
+            _rel = (apt.get("patient_relationship") or "").strip()
+            _pname_label = f"{_pname} ({_rel})" if (_pname and _rel) else _pname
+            _who = f"{_pname_label} — " if _pname_label else ""
             label = f"- {_who}{dt.strftime('%d/%m/%Y às %H:%M')} ({_suffix}){modality_tag} (ID: {apt['appointment_id']}){fee_tag}{reschedule_tag}"
             # Saldo real quando já houve pagamento parcial: esperado - acumulado,
             # mesma conta do register_payment. Sem isso a Eva usa a tabela fixa
