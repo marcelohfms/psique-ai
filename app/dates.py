@@ -5,6 +5,7 @@ is computed here and injected into prompts as ready-made labels.
 """
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -98,6 +99,106 @@ def compute_age(birth_date: str | None, today: date) -> int | None:
         return None
     bd = datetime.strptime(parsed, "%d/%m/%Y").date()
     return today.year - bd.year - ((today.month, today.day) < (bd.month, bd.day))
+
+
+# Palavras relativas que a Eva (LLM) às vezes cola numa data errada. Mantém a
+# forma canônica acentuada para a reescrita.
+_REL_WORDS = {
+    "hoje": 0,
+    "amanhã": 1,
+    "amanha": 1,
+    "depois de amanhã": 2,
+    "depois de amanha": 2,
+}
+_REL_CANONICAL = {0: "hoje", 1: "amanhã", 2: "depois de amanhã"}
+
+# Alternância ordenada do mais longo para o mais curto, senão "amanhã" casaria
+# dentro de "depois de amanhã".
+_REL_ALT = r"depois de amanh[ãa]|amanh[ãa]|hoje"
+_DATE_RE = r"\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+
+# Palavra relativa logo ANTES da data ("hoje, 03/12", "hoje dia 03/12") …
+_WORD_THEN_DATE = re.compile(
+    rf"(?P<word>{_REL_ALT})(?P<sep>[\s,]{{0,3}}(?:de\s+|dia\s+)?)(?P<date>{_DATE_RE})",
+    re.IGNORECASE,
+)
+# … e a ordem inversa, data e então a palavra entre parêntese/vírgula ("03/12 (hoje")
+_DATE_THEN_WORD = re.compile(
+    rf"(?P<date>{_DATE_RE})(?P<sep>\s*[\(,]\s*)(?P<word>{_REL_ALT})",
+    re.IGNORECASE,
+)
+
+
+def _resolve_near_date(token: str, today: date) -> date | None:
+    """dd/mm[/aaaa] → date, escolhendo o ano que deixa a data mais perto de hoje.
+
+    Sem ano, testa ano-1/ano/ano+1 e fica com o de menor distância (resolve a
+    virada de ano: 01/01 quando hoje é 31/12). Retorna None se for impossível
+    (ex.: 31/02)."""
+    parts = token.split("/")
+    try:
+        d, m = int(parts[0]), int(parts[1])
+    except (ValueError, IndexError):
+        return None
+    if len(parts) == 3:
+        y = int(parts[2])
+        if y < 100:
+            y += 2000
+        try:
+            return date(y, m, d)
+        except ValueError:
+            return None
+    best: date | None = None
+    for y in (today.year - 1, today.year, today.year + 1):
+        try:
+            cand = date(y, m, d)
+        except ValueError:
+            continue
+        if best is None or abs((cand - today).days) < abs((best - today).days):
+            best = cand
+    return best
+
+
+def _match_case(canonical: str, original: str) -> str:
+    """Aplica a capitalização inicial de `original` (ex.: 'Hoje') ao canônico."""
+    if original[:1].isupper():
+        return canonical[:1].upper() + canonical[1:]
+    return canonical
+
+
+def correct_relative_day_words(text: str, today: date) -> tuple[str, bool]:
+    """Conserta 'hoje'/'amanhã'/'depois de amanhã' que contradizem a data colada.
+
+    A Eva já recebe o rótulo certo pronto no prompt, mas às vezes espelha a
+    palavra errada que o paciente usou ("hoje, 03/12" quando 03/12 é amanhã —
+    caso Sandra, 5581981963813, 02/12/2026). Este guard determinístico lê a data
+    adjacente, calcula o rótulo relativo correto e troca só a palavra.
+
+    Age apenas quando a data cai na janela 0–2 dias (hoje/amanhã/depois de
+    amanhã), onde existe uma substituição de palavra única e segura; datas mais
+    distantes ou palavras sem data ao lado ficam intactas. Devolve (texto,
+    houve_correção)."""
+    changed = False
+
+    def _sub(match: re.Match) -> str:
+        nonlocal changed
+        word = match.group("word")
+        target = _resolve_near_date(match.group("date"), today)
+        if target is None:
+            return match.group(0)
+        correct_delta = (target - today).days
+        if correct_delta not in _REL_CANONICAL:
+            return match.group(0)  # fora da janela → sem reescrita segura
+        current_delta = _REL_WORDS.get(word.lower())
+        if current_delta == correct_delta:
+            return match.group(0)  # já consistente
+        changed = True
+        fixed_word = _match_case(_REL_CANONICAL[correct_delta], word)
+        return match.group(0).replace(word, fixed_word, 1)
+
+    out = _WORD_THEN_DATE.sub(_sub, text)
+    out = _DATE_THEN_WORD.sub(_sub, out)
+    return out, changed
 
 
 def is_born_confirmed(start: datetime, now: datetime) -> bool:
