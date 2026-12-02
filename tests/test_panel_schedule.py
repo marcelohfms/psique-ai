@@ -298,3 +298,39 @@ async def test_week_day_off_has_no_slots():
          patch.object(so, "month_row_ids", AsyncMock(return_value={})):
         out = await ps.week_availability("julio", dt.date(2026, 12, 7))
     assert out["2026-12-13"] == [] and len(out) == 7
+
+
+@pytest.mark.asyncio
+async def test_block_bulk_applies_all_items():
+    (status, out), create, add = await _block({"doctor": "julio", "items": [
+        {"date": "2026-12-07", "scope": "full_day"},
+        {"date": "2026-12-09", "scope": "morning"},
+        {"date": "2026-12-10", "scope": "hours", "hours": [15, 16]},
+    ]})
+    assert status == 200 and out["ok"] and out["skipped"] == []
+    assert [b["date"] for b in out["blocks"]] == ["2026-12-07", "2026-12-09", "2026-12-10"]
+    assert add.call_count == 3
+    assert create.call_count == 7 + 3 + 2
+    ps._last["refresh"].assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_block_bulk_skips_consulta_keeps_rest():
+    events = [_event("Consulta - Fulano", 10, "c1")]
+    (status, out), create, add = await _block({"doctor": "julio", "items": [
+        {"date": MON, "scope": "hours", "hours": [10]},
+        {"date": "2026-12-08", "scope": "full_day"},
+    ]}, events=events)
+    assert out["skipped"] == [{"date": MON, "hour": 10}]
+    assert [b["date"] for b in out["blocks"]] == [MON, "2026-12-08"]
+    assert add.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_block_bulk_empty_or_invalid_item_is_input_error():
+    with pytest.raises(PanelInputError):
+        await ps.handle_block({"doctor": "julio", "items": []})
+    with pytest.raises(PanelInputError):
+        await ps.handle_block({"doctor": "julio", "items": [{"date": "xx", "scope": "full_day"}]})
+    with pytest.raises(PanelInputError):
+        await ps.handle_block({"doctor": "julio", "items": [{"date": MON, "scope": "hours", "hours": [3]}]})

@@ -30,6 +30,7 @@ CALENDAR_IDS = {
 }
 _SCOPES = {"full_day", "morning", "afternoon", "hours"}
 _MAX_DAYS = 366
+_MAX_ITEMS = 400
 
 
 def _service():
@@ -133,10 +134,8 @@ def _apply_day(service, calendar_id: str, doctor: str, d: date, windows: list, b
     return ids, skipped
 
 
-async def handle_block(body: dict) -> tuple[int, dict]:
-    doctor = body.get("doctor")
-    if doctor not in CALENDAR_IDS:
-        raise PanelInputError("médico inválido")
+def _validate_request(doctor: str, body: dict) -> dict:
+    """Valida um pedido (período + alcance). Devolve o pedido normalizado."""
     d_from, d_to = _parse_date(body.get("date_from")), _parse_date(body.get("date_to"))
     if d_to < d_from:
         raise PanelInputError("a data final é anterior à inicial")
@@ -158,10 +157,13 @@ async def handle_block(body: dict) -> tuple[int, dict]:
             if not hours or not set(hours) & valid:
                 raise PanelInputError("nenhum dos horários existe na grade desse dia")
             hours = [h for h in hours if h in valid]
+    return {"d_from": d_from, "d_to": d_to, "scope": scope, "hours": hours, "reopen": reopen}
 
+
+async def _apply_request(service, doctor: str, req: dict, created_by: str) -> tuple[list, list]:
     calendar_id = CALENDAR_IDS[doctor]
-    created_by = body.get("created_by") or body.get("user") or "painel"
-    service = await asyncio.to_thread(_service)
+    d_from, d_to, scope, hours, reopen = (
+        req["d_from"], req["d_to"], req["scope"], req["hours"], req["reopen"])
     blocks, skipped, saved = [], [], []
     d = d_from
     try:
@@ -197,6 +199,38 @@ async def handle_block(body: dict) -> tuple[int, dict]:
             f"Não consegui concluir o bloqueio em {d.isoformat()}. "
             f"Dias já gravados: {done}. Confira a agenda antes de tentar de novo."
         ) from exc
+    return blocks, skipped
+
+
+async def handle_block(body: dict) -> tuple[int, dict]:
+    """Bloqueia um pedido único ou um lote: {"doctor", "items": [{date, scope, hours?}]}."""
+    doctor = body.get("doctor")
+    if doctor not in CALENDAR_IDS:
+        raise PanelInputError("médico inválido")
+    items = body.get("items")
+    if items is None:
+        reqs = [_validate_request(doctor, body)]
+    else:
+        if not isinstance(items, list) or not items:
+            raise PanelInputError("nenhum item para bloquear")
+        if len(items) > _MAX_ITEMS:
+            raise PanelInputError("itens demais no lote")
+        reqs = []
+        for it in items:
+            if not isinstance(it, dict):
+                raise PanelInputError("item inválido")
+            reqs.append(_validate_request(doctor, {
+                "date_from": it.get("date"), "date_to": it.get("date"),
+                "scope": it.get("scope"), "hours": it.get("hours"),
+            }))
+    created_by = body.get("created_by") or body.get("user") or "painel"
+    service = await asyncio.to_thread(_service)
+    blocks, skipped = [], []
+    try:
+        for req in reqs:
+            b, sk = await _apply_request(service, doctor, req, created_by)
+            blocks.extend(b)
+            skipped.extend(sk)
     finally:
         await so.refresh_cache()
     return 200, {"ok": True, "blocks": blocks, "skipped": skipped}
