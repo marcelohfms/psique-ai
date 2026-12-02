@@ -216,23 +216,42 @@ async def test_unblock_on_holiday_sweeps_by_listing_and_restores_holiday_events(
     assert create.call_count == 6  # 9,11,14,15,16,17
 
 
+GRADE = [(9, 0, 12, 0, "escolha"), (14, 0, 18, 0, "escolha")]
+
+
 async def test_month_status_classifies_kinds():
     so._CACHE["julio"] = {
-        "2026-12-07": [("panel", [])],  # segunda, dia inteiro
-        "2026-12-08": [("panel", [(9, 0, 12, 0, "escolha")])],  # terça sem grade: hora extra
+        "2026-12-07": [("panel", [])],
+        "2026-12-08": [("panel", [(9, 0, 12, 0, "escolha")])],  # subconjunto
+        "2026-12-09": [("panel", GRADE)],  # igual à grade
+        "2026-12-10": [("panel", GRADE + [(18, 0, 19, 0, "escolha")])],  # 18h extra
         "2026-12-25": [("holiday", [])],
-        "2026-12-21": [("panel", [(9, 0, 12, 0, "escolha"), (14, 0, 19, 0, "escolha")])],  # 18h extra
-        "2026-12-14": [("panel", [(9, 0, 12, 0, "escolha")])],  # só a manhã da grade
         "2027-01-04": [("panel", [])],  # outro mês, não entra
     }
-    ids = {("2026-12-07", "panel"): "id-7", ("2026-12-25", "holiday"): "id-25"}
-    with patch.object(so, "month_row_ids", AsyncMock(return_value=ids)):
+    ids = {("2026-12-07", "panel"): "id-7", ("2026-12-09", "panel"): "id-9",
+           ("2026-12-25", "holiday"): "id-25"}
+    with patch.object(so, "month_row_ids", AsyncMock(return_value=ids)), \
+         patch.object(ps, "_grade_windows", return_value=GRADE):
         out = await ps.month_status("julio", 2026, 12)
     got = {r["date"]: (r["kind"], r["id"]) for r in out}
     assert got == {
         "2026-12-07": ("dia_bloqueado", "id-7"),
-        "2026-12-08": ("horario_extra", None),
-        "2026-12-14": ("bloqueio_parcial", None),
-        "2026-12-21": ("horario_extra", None),
+        "2026-12-08": ("bloqueio_parcial", None),
+        "2026-12-09": ("reaberto", "id-9"),
+        "2026-12-10": ("horario_extra", None),
         "2026-12-25": ("feriado", "id-25"),
     }
+
+
+async def test_month_status_ids_failure_returns_none_ids():
+    so._CACHE["julio"] = {"2026-12-07": [("panel", [])]}
+    with patch.object(so, "month_row_ids", AsyncMock(side_effect=RuntimeError("db"))), \
+         patch.object(ps, "_grade_windows", return_value=GRADE):
+        out = await ps.month_status("julio", 2026, 12)
+    assert out == [{"date": "2026-12-07", "kind": "dia_bloqueado", "id": None}]
+
+
+@pytest.mark.parametrize("year,month", [(0, 12), (10000, 1), (2026, 13), (2026, 0)])
+async def test_month_status_rejects_bad_year_month(year, month):
+    with pytest.raises(PanelInputError):
+        await ps.month_status("julio", year, month)

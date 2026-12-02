@@ -164,4 +164,5 @@ async def month_row_ids(doctor_key: str, start: date, end: date) -> dict[tuple[s
         .eq("doctor_key", doctor_key)
         .gte("date", start.isoformat()).lte("date", end.isoformat()).execute()
     )
+    # duas linhas no mesmo (date, source): a última vence (aceitável por ora)
     return {(str(r["date"])[:10], r["source"]): r["id"] for r in resp.data or []}

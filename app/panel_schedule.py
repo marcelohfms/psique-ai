@@ -242,15 +242,14 @@ async def month_status(doctor: str, year: int, month: int) -> list[dict]:
     """Datas do mês com exceção efetiva: {date, kind, id}. Só cache + grade (sem Calendar).
 
     kind: feriado (linha holiday); dia_bloqueado (sem janelas); bloqueio_parcial
-    (horas só da grade, menos que ela); horario_extra (tem hora fora da grade, ou
-    reabre a grade inteira por cima de um feriado). `id` é da linha vencedora.
+    (subconjunto próprio da grade); reaberto (janelas iguais à grade, ex.: atende
+    no feriado); horario_extra (tem hora além da grade). `id` é da linha vencedora.
     """
     if doctor not in CALENDAR_IDS:
         raise PanelInputError("médico inválido")
-    try:
-        last = _cal.monthrange(year, month)[1]
-    except (ValueError, _cal.IllegalMonthError):
-        raise PanelInputError("mês inválido")
+    if not (1 <= year <= 9999) or not (1 <= month <= 12):
+        raise PanelInputError("mês ou ano inválido")
+    last = _cal.monthrange(year, month)[1]
     ids: dict = {}
     try:
         ids = await so.month_row_ids(doctor, date(year, month, 1), date(year, month, last))
@@ -272,6 +271,8 @@ async def month_status(doctor: str, year: int, month: int) -> list[dict]:
                 kind = "dia_bloqueado"
             elif eff < grade:
                 kind = "bloqueio_parcial"
+            elif eff == grade:
+                kind = "reaberto"
             else:
                 kind = "horario_extra"
         out.append({"date": ds, "kind": kind, "id": ids.get((ds, source))})
