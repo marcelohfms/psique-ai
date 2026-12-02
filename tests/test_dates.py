@@ -12,6 +12,7 @@ from app.dates import (
     build_date_reference,
     is_born_confirmed,
     compute_age,
+    correct_relative_day_words,
     REFERENCE_WINDOW_DAYS,
 )
 
@@ -124,3 +125,81 @@ def test_compute_age_unparseable_returns_none():
     assert compute_age("não sei", date(2026, 10, 15)) is None
     assert compute_age("", date(2026, 10, 15)) is None
     assert compute_age(None, date(2026, 10, 15)) is None
+
+
+# ── correct_relative_day_words ──────────────────────────────────────────────────
+# Caso real: Sandra (5581981963813, 02/12/2026). A consulta do Vicente era
+# AMANHÃ (03/12), mas a paciente disse "hoje" e a Eva espelhou o erro, escrevendo
+# "marcada para hoje, 03/12" — advérbio relativo errado colado à data certa.
+# Este guard determinístico conserta a palavra a partir da data adjacente.
+
+def test_corrects_hoje_when_date_is_tomorrow():
+    today = date(2026, 12, 2)
+    out, fixed = correct_relative_day_words("marcada para hoje, 03/12, às 14:00", today)
+    assert fixed is True
+    assert out == "marcada para amanhã, 03/12, às 14:00"
+
+
+def test_corrects_amanha_when_date_is_today():
+    today = date(2026, 12, 2)
+    out, fixed = correct_relative_day_words("a consulta é amanhã, 02/12", today)
+    assert fixed is True
+    assert out == "a consulta é hoje, 02/12"
+
+
+def test_corrects_to_depois_de_amanha():
+    today = date(2026, 12, 2)
+    out, fixed = correct_relative_day_words("será hoje, 04/12", today)
+    assert fixed is True
+    assert out == "será depois de amanhã, 04/12"
+
+
+def test_correct_word_left_unchanged():
+    today = date(2026, 12, 2)
+    out, fixed = correct_relative_day_words("a consulta é amanhã, 03/12, às 14:00", today)
+    assert fixed is False
+    assert out == "a consulta é amanhã, 03/12, às 14:00"
+
+
+def test_date_before_word_order():
+    today = date(2026, 12, 2)
+    out, fixed = correct_relative_day_words("03/12 (hoje, quinta)", today)
+    assert fixed is True
+    assert out == "03/12 (amanhã, quinta)"
+
+
+def test_capitalization_preserved():
+    today = date(2026, 12, 2)
+    out, fixed = correct_relative_day_words("Hoje, 03/12, Vicente tem consulta.", today)
+    assert fixed is True
+    assert out == "Amanhã, 03/12, Vicente tem consulta."
+
+
+def test_year_rollover_inferred():
+    # 01/01 com hoje 31/12/2026 resolve para 2027 → amanhã.
+    today = date(2026, 12, 31)
+    out, fixed = correct_relative_day_words("hoje, 01/01", today)
+    assert fixed is True
+    assert out == "amanhã, 01/01"
+
+
+def test_full_date_with_year_respected():
+    today = date(2026, 12, 2)
+    out, fixed = correct_relative_day_words("hoje, 03/12/2026, às 14:00", today)
+    assert fixed is True
+    assert out == "amanhã, 03/12/2026, às 14:00"
+
+
+def test_out_of_window_date_left_alone():
+    # 18 dias à frente não tem rótulo relativo curto — não é seguro reescrever.
+    today = date(2026, 12, 2)
+    out, fixed = correct_relative_day_words("amanhã, 20/12", today)
+    assert fixed is False
+    assert out == "amanhã, 20/12"
+
+
+def test_bare_relative_word_without_date_untouched():
+    today = date(2026, 12, 2)
+    out, fixed = correct_relative_day_words("a consulta do Vicente é amanhã às 14:00", today)
+    assert fixed is False
+    assert out == "a consulta do Vicente é amanhã às 14:00"

@@ -1913,6 +1913,17 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
             state["phone"], result.reply,
         )
 
+    # Mesmo guard de dia relativo do patient_agent: conserta "hoje/amanhã"
+    # colado a uma data que o contradiz (caso Sandra, 5581981963813).
+    from app.dates import correct_relative_day_words as _crdw
+    reply, _rel_fixed = _crdw(reply, _today_recife)
+    if _rel_fixed:
+        import logging as _log_rel
+        _log_rel.getLogger(__name__).warning(
+            "GUARD_WRONG_RELATIVE_DAY: palavra hoje/amanhã corrigida no collect_info phone=%s",
+            state["phone"],
+        )
+
     # A mensagem só é enviada no fim deste nó: a resposta da LLM ainda pode ser
     # substituída por uma pergunta determinística se ela declarar o cadastro
     # completo com um campo obrigatório vazio (ver abaixo).
@@ -3984,6 +3995,21 @@ async def patient_agent_node(state: ConversationState, config: RunnableConfig) -
                 state["phone"], response.content,
             )
             response = AIMessage(content=_safe_content)
+
+    # ── Guard: fix relative-day word that contradicts the adjacent date ─────
+    # A Eva recebe o rótulo certo pronto no prompt, mas às vezes espelha o
+    # "hoje"/"amanhã" errado que o paciente usou, colando-o a uma data certa
+    # ("hoje, 03/12" quando 03/12 é amanhã — caso Sandra, 5581981963813,
+    # 02/12/2026). O guard determinístico troca só a palavra.
+    if not response.tool_calls and response.content:
+        from app.dates import correct_relative_day_words as _crdw
+        _rel_fixed_content, _rel_fixed = _crdw(response.content, _now_recife.date())
+        if _rel_fixed:
+            _logger.warning(
+                "GUARD_WRONG_RELATIVE_DAY: palavra hoje/amanhã corrigida pela data phone=%s original=%s",
+                state["phone"], response.content,
+            )
+            response = AIMessage(content=_rel_fixed_content)
 
     # ── Guard: catch promised-but-not-called transfer_to_human ──────────────
     # If the LLM said "vou transferir" in its text but produced no tool calls,
