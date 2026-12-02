@@ -781,6 +781,43 @@ _AFFIRMATIVE_WORDS = frozenset(
 )
 
 
+def _match_pending_patient(pending: list[dict], last_human: str) -> dict | None:
+    """Escolhe o paciente da lista `pending` a partir do texto digitado.
+
+    Casa pelo número da opção (1, 2, 3) ou pela palavra do nome que DISTINGUE um
+    paciente dos outros — ignorando as palavras que aparecem em mais de um
+    candidato (sobrenomes compartilhados). Sem isso, digitar "Silvia de Souza
+    Passos" num número onde as três são "de Souza Passos" casava "souza"/"passos"
+    na primeira da lista (caso família de Souza Passos, 02/12/2026). Devolve o
+    paciente quando exatamente um casa; `None` quando nenhum ou mais de um casam
+    (aí a Eva repergunta)."""
+    last_human = (last_human or "").strip().lower()
+
+    # Seleção pelo número da opção.
+    for i in range(len(pending)):
+        if last_human == str(i + 1):
+            return pending[i]
+
+    # Tokens (palavras com mais de 2 letras) de cada candidato.
+    tokens_by_idx = [
+        {t for t in (u.get("patient_name") or u.get("name") or "").lower().split() if len(t) > 2}
+        for u in pending
+    ]
+    # Frequência de cada token entre os candidatos; distintivo = aparece em um só.
+    freq: dict[str, int] = {}
+    for toks in tokens_by_idx:
+        for t in toks:
+            freq[t] = freq.get(t, 0) + 1
+
+    human_tokens = set(_re_mod.findall(r"\w+", last_human))
+    matched = [
+        pending[i]
+        for i, toks in enumerate(tokens_by_idx)
+        if any(freq[t] == 1 and t in human_tokens for t in toks)
+    ]
+    return matched[0] if len(matched) == 1 else None
+
+
 async def collect_info_node(state: ConversationState, config: RunnableConfig) -> dict:
     collected = {
         "user_name": state.get("user_name"),
@@ -880,13 +917,7 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
                 last_human = (msg.content or "").strip().lower()
                 break
 
-        selected = None
-        for i, u in enumerate(pending):
-            name = (u.get("patient_name") or u.get("name") or "").lower()
-            name_parts = name.split()
-            if str(i + 1) == last_human or any(part in last_human for part in name_parts if len(part) > 2):
-                selected = u
-                break
+        selected = _match_pending_patient(pending, last_human)
 
         if selected:
             patient_name = selected.get("patient_name") or selected.get("name") or "o paciente"

@@ -8783,3 +8783,22 @@ async def test_awaiting_query_failure_falls_back_to_menu():
         result = await collect_info_node(state, {})
     assert result.get("stage") != "patient_agent"
     assert result.get("pending_patients") is not None
+
+
+def test_name_match_ignores_shared_surname_picks_right_patient():
+    from app.graph.nodes import _match_pending_patient
+    pending = _passos_users()
+    assert _match_pending_patient(pending, "silvia de souza passos")["id"] == "silvia"
+    assert _match_pending_patient(pending, "daniela")["id"] == "dani"
+
+
+def test_name_match_shared_token_only_is_ambiguous():
+    from app.graph.nodes import _match_pending_patient
+    pending = _passos_users()
+    assert _match_pending_patient(pending, "passos") is None
+
+
+def test_name_match_by_option_number():
+    from app.graph.nodes import _match_pending_patient
+    pending = _passos_users()
+    assert _match_pending_patient(pending, "3")["id"] == "silvia"
