@@ -3415,10 +3415,10 @@ async def test_reschedule_born_confirmed_when_tomorrow():
     })
     tomorrow = (datetime.now(TZ) + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
     # Neutraliza o calendário real de bloqueios: "amanhã" é dinâmico e, em dias que
-    # caem num SCHEDULE_EXCEPTIONS do médico, o reschedule recusaria o horário e o
+    # caem numa exceção (schedule_overrides) do médico, o reschedule recusaria o horário e o
     # teste falharia dependendo da data em que o CI roda (ex.: julio bloqueado em
     # 19/10/2026).
-    with patch("app.google_calendar.SCHEDULE_EXCEPTIONS", {}), \
+    with patch("app.schedule_overrides._CACHE", {}), \
          patch("app.graph.tools._get_doctor_calendar_id", new_callable=AsyncMock, return_value="cal123"), \
          patch("app.google_calendar.update_event", new_callable=AsyncMock), \
          patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
@@ -3451,7 +3451,7 @@ async def test_reschedule_clears_confirmed_when_far():
     far = (datetime.now(TZ) + timedelta(days=7)).replace(hour=10, minute=0, second=0, microsecond=0)
     # Mesma proteção do teste de "amanhã": data dinâmica não pode depender do
     # calendário real de bloqueios do médico.
-    with patch("app.google_calendar.SCHEDULE_EXCEPTIONS", {}), \
+    with patch("app.schedule_overrides._CACHE", {}), \
          patch("app.graph.tools._get_doctor_calendar_id", new_callable=AsyncMock, return_value="cal123"), \
          patch("app.google_calendar.update_event", new_callable=AsyncMock), \
          patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
@@ -3655,7 +3655,7 @@ async def test_reschedule_appointment_event_records_fee_paid_true_when_fee_paid(
     # Datas relativas a "agora": zera as exceções de agenda (feriado/bloqueio)
     # para o teste não depender do calendário real do médico. Em 30/09/2026,
     # hoje+12 caía no feriado de 12/10 e a tool recusava antes do evento.
-    with patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", {}, clear=True), \
+    with patch("app.schedule_overrides._CACHE", {}), \
          patch("app.graph.tools._get_doctor_calendar_id", new_callable=AsyncMock, return_value="cal123"), \
          patch("app.google_calendar.update_event", new_callable=AsyncMock), \
          patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
@@ -3697,7 +3697,7 @@ async def test_reschedule_appointment_second_reschedule_blocks_and_requires_new_
         "reschedule_initiated_by": "patient",
         "status": "scheduled",
     }, count=1)
-    with patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", {}, clear=True), \
+    with patch("app.schedule_overrides._CACHE", {}), \
          patch("app.graph.tools._get_doctor_calendar_id", new_callable=AsyncMock, return_value="cal123"), \
          patch("app.google_calendar.update_event", new_callable=AsyncMock) as mock_update, \
          patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
@@ -3735,7 +3735,7 @@ async def test_reschedule_appointment_backstop_scoped_by_appointment_not_phone()
         "booking_fee_waived": False,
         "status": "scheduled",
     }, count=0)  # nenhuma remarcação desta consulta (a outra é de outro appointment_id)
-    with patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", {}, clear=True), \
+    with patch("app.schedule_overrides._CACHE", {}), \
          patch("app.graph.tools._get_doctor_calendar_id", new_callable=AsyncMock, return_value="cal123"), \
          patch("app.google_calendar.update_event", new_callable=AsyncMock) as mock_update, \
          patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
@@ -3894,7 +3894,7 @@ async def _run_reschedule(state, appt_data, new_slot, **kwargs):
     execute.return_value = MagicMock(data=appt_data)
     # Datas relativas a "agora": zera as exceções de agenda (recesso/bloqueio)
     # para o teste não depender do calendário real do médico.
-    with patch.dict("app.google_calendar.SCHEDULE_EXCEPTIONS", {}, clear=True), \
+    with patch("app.schedule_overrides._CACHE", {}), \
          patch("app.graph.tools._get_doctor_calendar_id", new_callable=AsyncMock, return_value="cal123"), \
          patch("app.google_calendar.update_event", new_callable=AsyncMock) as mock_update, \
          patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
@@ -4224,7 +4224,7 @@ async def test_reschedule_appointment_respects_modality_restriction():
          patch("app.graph.tools.log_event", new_callable=AsyncMock), \
          patch("app.graph.tools._notify_clinic", new_callable=AsyncMock), \
          patch("app.graph.tools.send_text", new_callable=AsyncMock), \
-         patch("app.google_calendar.SCHEDULE_EXCEPTIONS", {}), \
+         patch("app.schedule_overrides._CACHE", {}), \
          patch("app.google_calendar.get_modality_for_slot", return_value="escolha"):
         result = await reschedule_appointment.coroutine(
             appointment_id="evt-orig",
@@ -7653,7 +7653,7 @@ async def test_reschedule_appointment_presencial_restriction_on_online_only_slot
          patch("app.graph.tools.log_event", new_callable=AsyncMock), \
          patch("app.graph.tools._notify_clinic", new_callable=AsyncMock), \
          patch("app.graph.tools.send_text", new_callable=AsyncMock), \
-         patch("app.google_calendar.SCHEDULE_EXCEPTIONS", {}), \
+         patch("app.schedule_overrides._CACHE", {}), \
          patch("app.google_calendar.get_modality_for_slot", return_value="online"):  # slot is online-only
         result = await reschedule_appointment.coroutine(
             appointment_id="evt-orig",

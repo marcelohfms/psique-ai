@@ -10,7 +10,6 @@ from datetime import date, datetime, timedelta
 
 from app import schedule_overrides as so
 from app.google_calendar import (
-    SCHEDULE_EXCEPTIONS,
     TIMEZONE,
     TZ,
     _cancel_event,
@@ -42,10 +41,8 @@ def _grade_windows(doctor: str, d: date) -> list:
 
 
 def _base_windows(doctor: str, d: date) -> list:
-    """Janelas efetivas do dia (painel incluído), depois dicionário, depois grade."""
+    """Janelas efetivas do dia (tabela schedule_overrides), depois grade."""
     wins = so.effective_override(doctor, d.isoformat())
-    if wins is None:
-        wins = SCHEDULE_EXCEPTIONS.get(doctor, {}).get(d.isoformat())
     if wins is None:
         wins = _grade_windows(doctor, d)
     return list(wins)

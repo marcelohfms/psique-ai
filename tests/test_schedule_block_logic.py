@@ -44,7 +44,7 @@ def test_hours_split_preserves_julio_2h_fit(monkeypatch):
     split = subtract_windows([(9, 0, 12, 0, "escolha")], "hours", [10])
     # as duas metades não são adjacentes: o merge não pode recolar
     assert merge_adjacent_windows(split) == split
-    monkeypatch.setitem(gc.SCHEDULE_EXCEPTIONS, "julio", {"2026-12-14": split})
+    monkeypatch.setattr("app.schedule_overrides._CACHE", {"julio": {"2026-12-14": [("panel", split)]}})
     # 2h às 9h atravessaria a hora bloqueada
     assert grid_violation("julio", datetime(2026, 12, 14, 9, 0), 120) == "estoura_expediente"
     # 1h às 9h e às 11h continua cabendo; 10h caiu da grade
@@ -52,8 +52,8 @@ def test_hours_split_preserves_julio_2h_fit(monkeypatch):
     assert grid_violation("julio", datetime(2026, 12, 14, 11, 0), 60) is None
     assert grid_violation("julio", datetime(2026, 12, 14, 10, 0), 60) == "fora_da_excecao"
     # bloqueando a última hora, 2h às 9h ainda cabe em 9-11
-    monkeypatch.setitem(
-        gc.SCHEDULE_EXCEPTIONS, "julio",
-        {"2026-12-14": subtract_windows([(9, 0, 12, 0, "escolha")], "hours", [11])},
+    monkeypatch.setattr(
+        "app.schedule_overrides._CACHE",
+        {"julio": {"2026-12-14": [("panel", subtract_windows([(9, 0, 12, 0, "escolha")], "hours", [11]))]}},
     )
     assert grid_violation("julio", datetime(2026, 12, 14, 9, 0), 120) is None
