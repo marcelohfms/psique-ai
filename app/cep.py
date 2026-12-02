@@ -28,11 +28,11 @@ async def _get(url: str) -> httpx.Response:
 async def _viacep(cep: str) -> dict | None:
     try:
         r = await _get(f"https://viacep.com.br/ws/{cep}/json/")
+        if r.status_code != 200:
+            return None
+        data = r.json()  # dentro do try: um 200 com HTML (manutenção) quebraria json()
     except Exception:
         return None
-    if r.status_code != 200:
-        return None
-    data = r.json()
     if not isinstance(data, dict) or data.get("erro"):
         return None
     return {
@@ -46,11 +46,11 @@ async def _viacep(cep: str) -> dict | None:
 async def _brasilapi(cep: str) -> dict | None:
     try:
         r = await _get(f"https://brasilapi.com.br/api/cep/v1/{cep}")
+        if r.status_code != 200:
+            return None
+        data = r.json()  # dentro do try: um 200 com HTML (manutenção) quebraria json()
     except Exception:
         return None
-    if r.status_code != 200:
-        return None
-    data = r.json()
     if not isinstance(data, dict):
         return None
     return {

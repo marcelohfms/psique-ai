@@ -71,6 +71,21 @@ async def test_lookup_cep_both_down_returns_none():
         assert await lookup_cep("50000000") is None
 
 
+class _BadJson:
+    status_code = 200
+
+    def json(self):
+        raise ValueError("resposta não é JSON (página de manutenção HTML, etc.)")
+
+
+@pytest.mark.asyncio
+async def test_lookup_cep_non_json_body_returns_none():
+    """HTTP 200 com corpo que não é JSON (manutenção, interstitial) não pode
+    levantar exceção — senão derruba o turno do cadastro."""
+    with patch("app.cep._get", _router(viacep=_BadJson(), brasilapi=_BadJson())):
+        assert await lookup_cep("50000000") is None
+
+
 @pytest.mark.asyncio
 async def test_lookup_cep_invalid_cep_skips_network():
     mock = _router()

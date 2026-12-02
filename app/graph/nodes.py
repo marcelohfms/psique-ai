@@ -8,7 +8,7 @@ from langchain_core.runnables import RunnableConfig
 
 from app.graph.state import ConversationState
 from app.graph.schemas import CollectInfoOutput
-from app.cep import lookup_cep
+from app.cep import lookup_cep, _normalize_cep
 from app.graph.tools import (
     get_available_slots, confirm_appointment,
     cancel_appointment, cancel_all_appointments, reschedule_appointment, mark_reschedule_in_progress,
@@ -1877,7 +1877,12 @@ async def collect_info_node(state: ConversationState, config: RunnableConfig) ->
     # estado com o valor oficial (o número e o complemento vêm do paciente). Falha
     # ou CEP inexistente devolve None e cai na separação que a própria LLM fez —
     # endereço nunca trava o cadastro.
-    if result.address_zip:
+    # Só consulta quando o CEP é novo nesta conversa. A LLM re-extrai o CEP do
+    # histórico a cada turno; sem essa checagem, cada turno restante do cadastro
+    # esperaria a rede (até ~10s com o fallback) à toa. Compara normalizado para
+    # "50000-000" e "50000000" contarem como o mesmo CEP.
+    _new_cep = _normalize_cep(result.address_zip)
+    if _new_cep and _new_cep != _normalize_cep(state.get("address_zip") or ""):
         _cep_data = await lookup_cep(result.address_zip)
         if _cep_data:
             result.address_street = _cep_data.get("address_street") or result.address_street
