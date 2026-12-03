@@ -8654,3 +8654,168 @@ async def test_patient_agent_prompt_shows_patient_relationship_in_appointment_li
     system_prompt = captured["messages"][0].content
     # o parentesco aparece colado ao nome do paciente na linha da consulta
     assert "Helder Siqueira Maciel (pai)" in system_prompt
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Confirmação de véspera em número com vários pacientes (plano 2026-12-02)
+# ──────────────────────────────────────────────────────────────────────────────
+from types import SimpleNamespace as _SNS
+
+
+def _passos_users():
+    """Três pacientes adultas no mesmo número, sobrenome igual (família de Souza
+    Passos). Cadastro completo, para seguirem direto ao patient_agent quando
+    selecionadas."""
+    base = dict(
+        name="Silvia de Souza Passos", email="fam@example.com",
+        doctor_id="julio-doc-id", is_patient=True, is_returning_patient=True,
+        guardian_name=None, guardian_cpf=None, guardian_relationship=None,
+        patient_cpf=None, modality_restriction=None, age_exception=None,
+    )
+    return [
+        {**base, "id": "dani", "patient_name": "Daniela de Souza Passos",
+         "age": 43, "birth_date": "01/06/1983"},
+        {**base, "id": "flavia", "patient_name": "Flavia Souza Passos",
+         "age": 38, "birth_date": "11/04/1988"},
+        {**base, "id": "silvia", "patient_name": "Silvia de Souza Passos",
+         "age": 67, "birth_date": "09/03/1959"},
+    ]
+
+
+class _ApptChain:
+    """Distingue a query ampla (qualquer consulta futura) da estreita (aguardando
+    confirmação) pelo acesso a `.not_`, que só a estreita usa."""
+
+    def __init__(self, future, awaiting):
+        self._future = future
+        self._awaiting = awaiting
+        self._narrow = False
+
+    def _self(self, *a, **k):
+        return self
+
+    select = eq = gte = lt = gt = in_ = is_ = order = limit = _self
+
+    @property
+    def not_(self):
+        self._narrow = True
+        return self
+
+    async def execute(self):
+        ids = self._awaiting if self._narrow else self._future
+        return _SNS(data=[{"patient_id": pid} for pid in ids])
+
+
+class _ApptClient:
+    def __init__(self, future, awaiting):
+        self._future = future
+        self._awaiting = awaiting
+
+    def from_(self, *a, **k):
+        return _ApptChain(self._future, self._awaiting)
+
+
+def _appt_client(future_patient_ids, awaiting_patient_ids):
+    """Cliente Supabase falso. `future` = pacientes com consulta futura (query
+    ampla); `awaiting` = pacientes aguardando confirmação (query estreita)."""
+    return _ApptClient(future_patient_ids, awaiting_patient_ids)
+
+
+async def test_affirmative_reply_autoselects_single_awaiting_confirmation():
+    from app.graph.nodes import collect_info_node
+    state = _base_multi_patient_state(messages=[
+        AIMessage(content="... tem consulta online amanhã ... Consegue confirmar a presença?"),
+        HumanMessage(content="Sim. Confirmado 👍"),
+    ])
+    with patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=_passos_users()), \
+         patch("app.database.get_supabase", new_callable=AsyncMock, return_value=_appt_client(["silvia", "dani"], ["silvia"])), \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock) as mock_send, \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock):
+        result = await collect_info_node(state, {})
+    assert result.get("stage") == "patient_agent"
+    assert result.get("user_db_id") == "silvia"
+    assert result.get("pending_patients") is None
+    mock_send.assert_not_called()
+
+
+async def test_affirmative_reply_two_awaiting_still_shows_menu():
+    from app.graph.nodes import collect_info_node
+    state = _base_multi_patient_state(messages=[
+        AIMessage(content="... Consegue confirmar a presença?"),
+        HumanMessage(content="Confirmado"),
+    ])
+    with patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=_passos_users()), \
+         patch("app.database.get_supabase", new_callable=AsyncMock, return_value=_appt_client(["silvia", "dani"], ["silvia", "dani"])), \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock) as mock_send, \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock):
+        result = await collect_info_node(state, {})
+    assert result.get("stage") != "patient_agent"
+    assert result.get("pending_patients") is not None
+    assert "Para qual paciente" in mock_send.call_args[0][1]
+
+
+async def test_non_affirmative_message_does_not_autoselect_awaiting():
+    # Só a Silvia está aguardando confirmação, mas a mensagem não é afirmativa.
+    # A estreita não dispara; a ampla vê duas consultas futuras → menu.
+    from app.graph.nodes import collect_info_node
+    state = _base_multi_patient_state(messages=[
+        HumanMessage(content="quero remarcar a consulta da Daniela"),
+    ])
+    with patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=_passos_users()), \
+         patch("app.database.get_supabase", new_callable=AsyncMock, return_value=_appt_client(["silvia", "dani"], ["silvia"])), \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock) as mock_send, \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock):
+        result = await collect_info_node(state, {})
+    assert result.get("stage") != "patient_agent"
+    assert result.get("pending_patients") is not None
+    assert "Para qual paciente" in mock_send.call_args[0][1]
+
+
+async def test_awaiting_query_failure_falls_back_to_menu():
+    from app.graph.nodes import collect_info_node
+    failing = MagicMock()
+    failing.from_.side_effect = RuntimeError("db down")
+    state = _base_multi_patient_state(messages=[HumanMessage(content="Confirmado")])
+    with patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=_passos_users()), \
+         patch("app.database.get_supabase", new_callable=AsyncMock, return_value=failing), \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock) as mock_send, \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock):
+        result = await collect_info_node(state, {})
+    assert result.get("stage") != "patient_agent"
+    assert result.get("pending_patients") is not None
+
+
+def test_name_match_ignores_shared_surname_picks_right_patient():
+    from app.graph.nodes import _match_pending_patient
+    pending = _passos_users()
+    assert _match_pending_patient(pending, "silvia de souza passos")["id"] == "silvia"
+    assert _match_pending_patient(pending, "daniela")["id"] == "dani"
+
+
+def test_name_match_shared_token_only_is_ambiguous():
+    from app.graph.nodes import _match_pending_patient
+    pending = _passos_users()
+    assert _match_pending_patient(pending, "passos") is None
+
+
+def test_name_match_by_option_number():
+    from app.graph.nodes import _match_pending_patient
+    pending = _passos_users()
+    assert _match_pending_patient(pending, "3")["id"] == "silvia"
+
+
+async def test_affirmative_naming_other_patient_does_not_autoconfirm():
+    # Afirmativa, mas citando OUTRA paciente (Daniela) que não a única aguardando
+    # confirmação (Silvia): não pode auto-confirmar a Silvia por cima do pedido
+    # da Daniela. Cai no caminho normal (menu), como antes da mudança.
+    from app.graph.nodes import collect_info_node
+    state = _base_multi_patient_state(messages=[
+        AIMessage(content="... Consegue confirmar a presença?"),
+        HumanMessage(content="Sim, mas quero remarcar a consulta da Daniela"),
+    ])
+    with patch("app.graph.nodes.get_users_by_phone", new_callable=AsyncMock, return_value=_passos_users()), \
+         patch("app.database.get_supabase", new_callable=AsyncMock, return_value=_appt_client(["silvia", "dani"], ["silvia"])), \
+         patch("app.graph.nodes.send_text", new_callable=AsyncMock), \
+         patch("app.graph.nodes.save_message", new_callable=AsyncMock):
+        result = await collect_info_node(state, {})
+    assert not (result.get("stage") == "patient_agent" and result.get("user_db_id") == "silvia")
