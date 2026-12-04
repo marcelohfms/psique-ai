@@ -184,6 +184,7 @@ async def send_document_request_email(
     financial_name: str = "",
     financial_cpf: str = "",
     financial_email: str = "",
+    observation: str = "",
 ) -> None:
     """Send an email to the responsible doctor notifying a document request.
     Does nothing if SMTP credentials or doctor email are not configured.
@@ -221,6 +222,10 @@ async def send_document_request_email(
         if document_type == "nota_fiscal" and financial_name and financial_name != patient_name
         else ""
     )
+    # Observação do pedido (para quem, de quê, período, a qual consulta se refere).
+    # Sem ela o médico recebia só "o paciente pediu um laudo" e precisava reler o chat.
+    if (observation or "").strip():
+        referencia_line += f"  Detalhes do pedido: {observation.strip()}\n"
     body = (
         f"{doctor_label},\n\n"
         f"Um paciente solicitou a emissão de {doc_label} via WhatsApp.\n\n"
