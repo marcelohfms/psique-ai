@@ -480,6 +480,15 @@ async def append_document_request(
                 obs = f"{obs}. {medication_note}"
         else:
             obs = medication_note
+        # A coluna E-mail mostra só o e-mail do financeiro. Quando o e-mail do
+        # cadastro é outro, a Eva promete ao paciente "envio para X, com cópia
+        # para Y" — sem esta anotação o X sumia do registro e a clínica mandava
+        # a nota só para o financeiro (incidente de 04/12/2026).
+        _p_email = (patient_email or "").strip()
+        _f_email = (financial_email or "").strip()
+        if _p_email and _f_email and _p_email.lower() != _f_email.lower():
+            _envio = f"Enviar a nota para {_p_email}, com cópia para {_f_email}"
+            obs = f"{obs}. {_envio}" if obs else _envio
     else:
         name_row = patient_name
         cpf_row = patient_cpf
