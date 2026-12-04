@@ -4705,6 +4705,7 @@ async def test_request_document_accepts_atestado_type():
             patient_email="maria@example.com",
             state=_make_state(),
             config=CONFIG,
+            observation="Atestado de 01/12 a 05/12/2026 para o colégio",
         )
     assert "atestado" in result
     assert "✅" in result
@@ -4728,6 +4729,7 @@ async def test_request_document_succeeds_even_if_sheets_and_email_fail():
             patient_email="maria@example.com",
             state=_make_state(),
             config=CONFIG,
+            observation="Laudo para a escola, com o diagnóstico, para pedir apoio em sala",
         )
     assert "✅" in result
 
@@ -9379,7 +9381,7 @@ async def test_request_document_delega_para_register_document_request():
 
     async def _stub(document_type, patient_email, state, config,
                     medication_note="", financial_name="", financial_cpf="",
-                    financial_email="", patient_name_override=""):
+                    financial_email="", patient_name_override="", observation=""):
         captured["document_type"] = document_type
         captured["patient_email"] = patient_email
         captured["state"] = state
@@ -9676,3 +9678,142 @@ async def test_register_managed_patient_new_foreigner_cpf_accepted_as_na(cpf_tex
             _make_state(), CONFIG)
     assert out.startswith("PACIENTE_CADASTRADO:")
     assert mock_up.call_args.args[0]["cpf"] == "N/A"
+
+
+# ── request_document: observação do pedido ───────────────────────────────────
+# Caso Luiz Roberto (5581982273830, 04/12/2026): o paciente pediu "o recibo do
+# pagamento de 650,00 pela consulta em 11/11/26" e a linha da planilha saiu com a
+# Observação vazia. A clínica precisa saber a que consulta o recibo/nota fiscal se
+# refere, e, em laudo/atestado/declaração, para quem, de quê e de quando a quando.
+
+def _make_doc_client(appointments=None, recent_event=False):
+    """Cliente Supabase com a tabela appointments e a de events controladas."""
+    def _table(data):
+        t = MagicMock()
+        for m in ("select", "eq", "in_", "limit", "single", "maybe_single", "gte", "lte",
+                  "gt", "lt", "neq", "order", "insert", "update", "upsert", "or_", "filter", "is_"):
+            getattr(t, m).return_value = t
+        t.execute = AsyncMock(return_value=MagicMock(data=data))
+        return t
+    tables = {
+        "appointments": _table(appointments or []),
+        "events": _table([{"id": "evt"}] if recent_event else []),
+    }
+    other = _table([])
+    client = MagicMock()
+    client.from_.side_effect = lambda name: tables.get(name, other)
+    return client, other
+
+
+_APPTS_LUIZ = [
+    {"start_time": "2026-11-11T19:00:00+00:00", "doctor_id": "__BRUNA__", "amount_paid": 650, "status": "completed"},
+    {"start_time": "2026-09-30T17:00:00+00:00", "doctor_id": "__BRUNA__", "amount_paid": 650, "status": "completed"},
+]
+
+
+def _appts_luiz():
+    from app.database import DOCTOR_IDS
+    return [dict(a, doctor_id=DOCTOR_IDS["bruna"]) for a in _APPTS_LUIZ]
+
+
+async def _run_request_document(client, **kwargs):
+    from app.graph.tools import request_document
+    users = kwargs.pop("users", [{"id": "pat-1", "patient_name": "Luiz Roberto", "is_patient": True}])
+    with patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client), \
+         patch("app.graph.tools.get_users_by_phone", new_callable=AsyncMock, return_value=users), \
+         patch("app.graph.tools.log_event", new_callable=AsyncMock) as mock_log, \
+         patch("app.graph.tools._notify_clinic", new_callable=AsyncMock) as mock_notify, \
+         patch("app.google_sheets.append_document_request", new_callable=AsyncMock) as mock_sheets, \
+         patch("app.email_sender.send_document_request_email", new_callable=AsyncMock) as mock_email:
+        result = await request_document.coroutine(
+            patient_email="luiz@example.com", state=_make_state(), config=CONFIG, **kwargs)
+    return result, mock_sheets, mock_email, mock_notify, mock_log
+
+
+@pytest.mark.parametrize("doc_type", ["laudo", "atestado", "declaracao", "relatorio"])
+async def test_request_document_exige_observacao_em_laudo_atestado_declaracao(doc_type):
+    """Sem observação, laudo/atestado/declaração/relatório NÃO registram: a Eva
+    recebe a instrução de resumir o que o paciente disse ou perguntar."""
+    client, other = _make_doc_client()
+    result, mock_sheets, mock_email, mock_notify, mock_log = await _run_request_document(
+        client, document_type=doc_type)
+    assert "INSTRUÇÃO INTERNA" in result and "observation" in result
+    assert "✅" not in result
+    other.insert.assert_not_called()
+    mock_sheets.assert_not_awaited()
+    mock_email.assert_not_awaited()
+    mock_notify.assert_not_awaited()
+    mock_log.assert_not_awaited()
+
+
+async def test_request_document_atestado_grava_observacao_em_todas_as_frentes():
+    """A observação do atestado (período e finalidade) vai para documents, para a
+    planilha, para o e-mail do médico e para o aviso da clínica."""
+    client, other = _make_doc_client()
+    obs = "Atestado de 01/12 a 05/12/2026 para o trabalho"
+    result, mock_sheets, mock_email, mock_notify, _ = await _run_request_document(
+        client, document_type="atestado", observation=obs)
+    assert "✅" in result
+    assert other.insert.call_args[0][0]["metadata"]["note"] == obs
+    assert mock_sheets.await_args.args[5] == obs
+    assert mock_email.await_args.kwargs["observation"] == obs
+    assert f"Observação: {obs}" in mock_notify.await_args.args[0]
+
+
+async def test_request_document_recibo_sem_consulta_informada_usa_a_ultima():
+    """Paciente pede recibo sem dizer de qual consulta: a observação aponta a
+    última consulta dele, com data, médico e valor pago."""
+    client, _ = _make_doc_client(appointments=_appts_luiz())
+    result, mock_sheets, _, _, _ = await _run_request_document(client, document_type="recibo")
+    assert "✅" in result
+    obs = mock_sheets.await_args.args[5]
+    assert obs == ("Paciente não informou a consulta; última consulta: "
+                   "11/11/2026 com Dra. Bruna, R$ 650,00 pagos")
+
+
+async def test_request_document_recibo_com_data_informada_casa_com_o_cadastro():
+    """Paciente diz a consulta (data antiga, não a última): a observação mantém o
+    que ele disse e acrescenta os dados da consulta daquele dia."""
+    client, _ = _make_doc_client(appointments=_appts_luiz())
+    _, mock_sheets, _, _, _ = await _run_request_document(
+        client, document_type="nota_fiscal", observation="Consulta de 30/09/26.")
+    obs = mock_sheets.await_args.args[5]
+    assert obs == ("Consulta de 30/09/26. Consulta no cadastro: "
+                   "30/09/2026 com Dra. Bruna, R$ 650,00 pagos")
+
+
+async def test_request_document_recibo_data_sem_consulta_no_cadastro_mantem_fala():
+    """Data informada que não bate com nenhuma consulta: não troca pela última —
+    vale o que o paciente disse, para a clínica conferir."""
+    client, _ = _make_doc_client(appointments=_appts_luiz())
+    _, mock_sheets, _, _, _ = await _run_request_document(
+        client, document_type="recibo", observation="Consulta de 15/10/2026")
+    assert mock_sheets.await_args.args[5] == "Consulta de 15/10/2026"
+
+
+async def test_request_document_recibo_sem_consulta_no_cadastro_registra_mesmo_assim():
+    client, _ = _make_doc_client(appointments=[])
+    result, mock_sheets, _, _, _ = await _run_request_document(client, document_type="recibo")
+    assert "✅" in result
+    assert mock_sheets.await_args.args[5] == ""
+
+
+async def test_request_document_receita_mantem_medicacao_na_observacao():
+    client, _ = _make_doc_client()
+    _, mock_sheets, _, mock_notify, _ = await _run_request_document(
+        client, document_type="receita", medication_note="Sertralina 50mg")
+    assert mock_sheets.await_args.args[5] == "Sertralina 50mg"
+    assert "Medicação: Sertralina 50mg" in mock_notify.await_args.args[0]
+
+
+async def test_has_recent_document_request():
+    from app.graph.tools import has_recent_document_request
+    client, _ = _make_doc_client(recent_event=True)
+    with patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client):
+        assert await has_recent_document_request("5581982273830", "recibo", 60) is True
+    client, _ = _make_doc_client(recent_event=False)
+    with patch("app.graph.tools.get_supabase", new_callable=AsyncMock, return_value=client):
+        assert await has_recent_document_request("5581982273830", "recibo", 60) is False
+    # erro de banco: na dúvida, deixa registrar
+    with patch("app.graph.tools.get_supabase", new_callable=AsyncMock, side_effect=RuntimeError("db")):
+        assert await has_recent_document_request("5581982273830", "recibo", 60) is False

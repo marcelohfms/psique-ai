@@ -8819,3 +8819,33 @@ async def test_affirmative_naming_other_patient_does_not_autoconfirm():
          patch("app.graph.nodes.save_message", new_callable=AsyncMock):
         result = await collect_info_node(state, {})
     assert not (result.get("stage") == "patient_agent" and result.get("user_db_id") == "silvia")
+
+
+# ── GUARD_DOC_PROMISE não repete pedido já registrado ─────────────────────────
+# Caso Luiz Roberto (5581982273830, 04/12/2026): 42 minutos depois de pedir o
+# recibo, o paciente só agradeceu ("aguardarei a remessa do recibo"). A Eva
+# respondeu "o recibo será enviado para..." e o guard leu isso como promessa nova,
+# registrando o mesmo recibo de novo — linha duplicada na planilha da clínica.
+
+_THANKS_STATE_MSG = "Obrigado e aguardarei a remessa do recibo solicitado."
+_THANKS_AI_TEXT = (
+    "Imagina, Luiz! 😊\n\nO recibo será enviado para carlos@email.com assim que ficar pronto."
+)
+
+
+async def test_document_promise_guard_skips_when_same_document_already_requested():
+    state = _make_patient_agent_state(messages=[HumanMessage(content=_THANKS_STATE_MSG)])
+    with patch("app.graph.tools.has_recent_document_request",
+               new_callable=AsyncMock, return_value=True) as mock_recent:
+        result, _ = await _run_agent_with_response(state, AIMessage(content=_THANKS_AI_TEXT))
+    assert _request_document_calls(result) == []
+    assert mock_recent.await_args.args[1] == "recibo"
+
+
+async def test_document_promise_guard_still_injects_without_recent_request():
+    state = _make_patient_agent_state(messages=[HumanMessage(content=_THANKS_STATE_MSG)])
+    with patch("app.graph.tools.has_recent_document_request",
+               new_callable=AsyncMock, return_value=False):
+        result, _ = await _run_agent_with_response(state, AIMessage(content=_THANKS_AI_TEXT))
+    calls = _request_document_calls(result)
+    assert len(calls) == 1 and calls[0]["args"]["document_type"] == "recibo"

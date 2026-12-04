@@ -3044,6 +3044,147 @@ _DOC_DEDUP_WINDOW_MINUTES = 3
 _DOC_NUDGE_COOLDOWN_MINUTES = 10
 
 
+# Janela em que um guard NÃO reinjeta request_document só porque a Eva voltou a
+# citar o documento ("o recibo será enviado para...") depois de um pedido já
+# registrado. Caso Luiz Roberto (5581982273830, 04/12/2026): 42 minutos depois do
+# pedido, o paciente só agradeceu, a Eva respondeu "o recibo será enviado" e o
+# GUARD_DOC_PROMISE registrou o mesmo recibo de novo (linha duplicada na planilha).
+_DOC_PROMISE_DEDUP_HOURS = 24
+
+# Tipos em que a observação é ESSENCIAL para a clínica emitir o documento: para
+# quem é, de quê, para quê e (atestado) de quando a quando. O paciente sempre diz
+# isso na conversa; sem a observação a linha da planilha chega vazia e a clínica
+# precisa reler o chat.
+_DOC_TYPES_OBSERVATION_REQUIRED = {"laudo", "atestado", "declaracao", "relatorio"}
+
+_DOC_OBSERVATION_DETAILS = {
+    "atestado": "o período do atestado (de quando a quando) e a finalidade (trabalho, escola etc.)",
+    "laudo": "para quem ou para onde é o laudo, sobre o quê e para qual finalidade",
+    "relatorio": "para quem ou para onde é o relatório, sobre o quê e para qual finalidade",
+    "declaracao": "o que deve ser declarado (ex.: comparecimento, e de qual data) e para quem ou onde será entregue",
+}
+
+# Tipos que comprovam o pagamento de uma consulta: a observação precisa dizer a
+# QUAL consulta se referem.
+_DOC_TYPES_CONSULTA_REFERENCE = {"nota_fiscal", "recibo"}
+
+_OBS_DATE_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b")
+
+
+def _document_observation_missing_message(document_type: str) -> str:
+    details = _DOC_OBSERVATION_DETAILS.get(document_type, "os detalhes do pedido")
+    return (
+        "[INSTRUÇÃO INTERNA — NÃO ENVIE AO PACIENTE] NADA foi registrado: falta a "
+        f"observação do pedido de {document_type}. A clínica precisa saber {details}. "
+        "Se o paciente JÁ disse isso na conversa, chame request_document DE NOVO agora, "
+        "com os mesmos dados e observation=[resumo fiel do que ele disse]. Se ele ainda "
+        "não disse, pergunte de forma simples e só então chame a ferramenta. NUNCA "
+        "invente a observação e NUNCA diga que o documento foi solicitado antes de "
+        "request_document retornar sucesso."
+    )
+
+
+def _format_consulta_reference(appt: dict) -> str:
+    """'11/11/2026 com Dra. Bruna, R$ 650,00 pagos' a partir de uma linha de appointments."""
+    raw = str(appt.get("start_time") or "")
+    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=ZoneInfo("UTC"))
+    dt = dt.astimezone(TZ)
+    text = dt.strftime("%d/%m/%Y")
+    label = {"julio": "Dr. Júlio", "bruna": "Dra. Bruna"}.get(
+        DOCTOR_NAMES.get(appt.get("doctor_id") or "", ""), "")
+    if label:
+        text += f" com {label}"
+    try:
+        amount = float(appt.get("amount_paid") or 0)
+    except (TypeError, ValueError):
+        amount = 0
+    if amount > 0:
+        brl = f"{amount:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        text += f", R$ {brl} pagos"
+    return text
+
+
+def _pick_consulta_reference(appts: list[dict], observation: str) -> str:
+    """Texto que amarra o recibo/nota fiscal a uma consulta do cadastro.
+
+    appts: consultas já ocorridas do paciente, da mais recente para a mais antiga.
+    - O paciente citou uma data que casa com uma consulta → devolve os dados dela.
+    - Citou uma data que não casa com nenhuma → devolve '' (vale o que ele disse).
+    - Não citou data → devolve a ÚLTIMA consulta, avisando que ele não informou."""
+    if not appts:
+        return ""
+
+    def _local(a: dict) -> datetime | None:
+        try:
+            dt = datetime.fromisoformat(str(a.get("start_time") or "").replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=ZoneInfo("UTC"))
+        return dt.astimezone(TZ)
+
+    dated = [(a, _local(a)) for a in appts]
+    dated = [(a, d) for a, d in dated if d is not None]
+    if not dated:
+        return ""
+    mentioned = _OBS_DATE_RE.findall(observation or "")
+    if mentioned:
+        for day, month, year in mentioned:
+            for a, d in dated:
+                if d.day != int(day) or d.month != int(month):
+                    continue
+                if year and d.year % 100 != int(year) % 100:
+                    continue
+                return f"Consulta no cadastro: {_format_consulta_reference(a)}"
+        return ""
+    return (
+        "Paciente não informou a consulta; última consulta: "
+        f"{_format_consulta_reference(dated[0][0])}"
+    )
+
+
+async def _document_consulta_reference(client, patient_id: str | None, observation: str) -> str:
+    """Busca as consultas já ocorridas do paciente e monta a referência para a
+    observação de recibo/nota fiscal. Nunca derruba o registro: em erro devolve ''."""
+    if not patient_id:
+        return ""
+    try:
+        from datetime import timezone as _tz
+        res = await client.from_("appointments").select(
+            "start_time, doctor_id, amount_paid, status"
+        ).eq("patient_id", patient_id).in_("status", ["completed", "scheduled"]) \
+            .lte("start_time", datetime.now(_tz.utc).isoformat()) \
+            .order("start_time", desc=True).limit(30).execute()
+        appts = res.data if isinstance(res.data, list) else []
+        return _pick_consulta_reference([a for a in appts if isinstance(a, dict)], observation)
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "DOC_CONSULTA_REFERENCE falhou patient_id=%s", patient_id)
+        return ""
+
+
+async def has_recent_document_request(phone: str, document_type: str, minutes: int) -> bool:
+    """True se já existe um document_requested do MESMO tipo para este telefone nos
+    últimos `minutes`. Em erro devolve False (na dúvida, registra)."""
+    try:
+        from datetime import timezone as _tz
+        client = await get_supabase()
+        cutoff = (datetime.now(_tz.utc) - timedelta(minutes=minutes)).isoformat()
+        res = await client.from_("events").select("id") \
+            .eq("event_type", "document_requested") \
+            .eq("metadata->>document_type", document_type) \
+            .in_("phone", _phone_variants(phone)) \
+            .gte("created_at", cutoff) \
+            .limit(1).execute()
+        return bool(isinstance(res.data, list) and res.data)
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "has_recent_document_request falhou phone=%s type=%s", phone, document_type)
+        return False
+
+
 def _document_success_message(document_type: str, is_controlled: bool) -> str:
     """Mensagem de sucesso do request_document, compartilhada entre o registro
     normal e o short-circuit de dedup (idempotência)."""
@@ -3115,10 +3256,22 @@ async def request_document(
     financial_cpf: str = "",
     financial_email: str = "",
     patient_name_override: str = "",
+    observation: str = "",
 ) -> str:
     """Registra uma solicitação de documento médico para o paciente.
     patient_email: e-mail informado pelo paciente para recebimento do documento.
     medication_note: obrigatório quando document_type='receita' — medicação(ões) solicitada(s).
+    observation: resumo fiel, em uma ou duas frases, do que o paciente disse sobre o
+      pedido. É o que a clínica lê para emitir o documento. NUNCA invente.
+      - laudo / relatorio / declaracao: OBRIGATÓRIO — para quem ou para onde é, sobre
+        o quê e para qual finalidade (ex.: "Laudo para a escola, com o diagnóstico de
+        TDAH, para pedir tempo extra nas provas").
+      - atestado: OBRIGATÓRIO — período (de quando a quando) e finalidade (ex.:
+        "Atestado de 01/12 a 05/12/2026 para o trabalho").
+      - nota_fiscal / recibo: a qual consulta se refere, se o paciente disse (data
+        e/ou valor, ex.: "Consulta de 11/11/2026, R$ 650,00"). Se ele NÃO disse,
+        deixe vazio e NÃO pergunte: o sistema preenche com a última consulta dele.
+      - demais tipos: preencha sempre que o paciente der algum detalhe.
     financial_name/financial_cpf/financial_email: obrigatórios quando document_type='nota_fiscal' e o responsável financeiro for diferente do paciente.
     patient_name_override: nome completo do PACIENTE de quem é o documento, quando o
       contato tem mais de um paciente (ex.: o pai pede a nota fiscal da consulta da
@@ -3138,6 +3291,7 @@ async def request_document(
         financial_cpf=financial_cpf,
         financial_email=financial_email,
         patient_name_override=patient_name_override,
+        observation=observation,
     )
 
 
@@ -3151,6 +3305,7 @@ async def register_document_request(
     financial_cpf: str = "",
     financial_email: str = "",
     patient_name_override: str = "",
+    observation: str = "",
 ) -> str:
     """Miolo de request_document: registra a solicitação de documento (documents +
     evento + planilha + e-mails) e devolve a mensagem de sucesso/instrução.
@@ -3168,6 +3323,8 @@ async def register_document_request(
 
     if document_type == "receita" and not medication_note.strip():
         return "Qual medicação você precisa na receita?"
+
+    observation = (observation or "").strip()
 
     from app.google_sheets import append_document_request, CONTROLLED_MEDICATIONS
     from app.email_sender import send_document_request_email
@@ -3272,6 +3429,24 @@ async def register_document_request(
             "REQUEST_DOC_DEDUP skip duplicate type=%s phone=%s", document_type, phone)
         return _document_success_message(document_type, is_controlled)
 
+    # Depois do dedup de propósito: o 2º disparo de uma mensagem dupla chega sem
+    # observação e precisa cair no sucesso idempotente acima, não aqui.
+    if document_type in _DOC_TYPES_OBSERVATION_REQUIRED and not observation:
+        return _document_observation_missing_message(document_type)
+
+    # ── Observação do pedido ──────────────────────────────────────────────────
+    # Vai para documents.metadata.note, para a coluna Observação da planilha, para
+    # o e-mail do médico e para o aviso da clínica. Receita: a medicação. Recibo e
+    # nota fiscal: a qual consulta se referem (o que o paciente disse + o que está
+    # no cadastro; sem data informada, a última consulta dele).
+    _note_parts = [p.strip().rstrip(".") for p in (medication_note, observation) if p and p.strip()]
+    if document_type in _DOC_TYPES_CONSULTA_REFERENCE:
+        _ref = await _document_consulta_reference(
+            client, (resolved or {}).get("id") or state.get("user_db_id"), observation)
+        if _ref:
+            _note_parts.append(_ref)
+    doc_note = ". ".join(dict.fromkeys(_note_parts))
+
     # Fetch doctor email from doctors table (agenda_id = email)
     doctor_email = ""
     if doctor_id:
@@ -3289,6 +3464,7 @@ async def register_document_request(
             "financial_name": financial_name or None,
             "financial_cpf": financial_cpf or None,
             "financial_email": financial_email or None,
+            "note": doc_note or None,
         },
     }).execute()
 
@@ -3305,13 +3481,13 @@ async def register_document_request(
         doctor_key = state.get("preferred_doctor", "")
         doctor_label_doc = {"julio": "Dr. Júlio", "bruna": "Dra. Bruna"}.get(doctor_key, "")
         patient_cpf_doc = patient_cpf
-        await append_document_request(patient_name, patient_age, phone, patient_email, document_type, medication_note, doctor_name=doctor_label_doc, patient_cpf=patient_cpf_doc, financial_name=financial_name, financial_cpf=financial_cpf, financial_email=financial_email)
+        await append_document_request(patient_name, patient_age, phone, patient_email, document_type, doc_note, doctor_name=doctor_label_doc, patient_cpf=patient_cpf_doc, financial_name=financial_name, financial_cpf=financial_cpf, financial_email=financial_email)
         _doc_logger.warning("DOC_SHEETS_OK patient=%s", patient_name)
     except Exception:
         _doc_logger.exception("DOC_SHEETS_FAILED patient=%s type=%s", patient_name, document_type)
 
     try:
-        await send_document_request_email(doctor_key, doctor_email, patient_name, patient_age, phone, patient_email, document_type, financial_name=financial_name, financial_cpf=financial_cpf, financial_email=financial_email)
+        await send_document_request_email(doctor_key, doctor_email, patient_name, patient_age, phone, patient_email, document_type, financial_name=financial_name, financial_cpf=financial_cpf, financial_email=financial_email, observation=doc_note)
     except Exception:
         pass
 
@@ -3330,8 +3506,9 @@ async def register_document_request(
         f"E-mail: {patient_email}\n"
         f"WhatsApp: {phone_clean}"
     )
-    if medication_note:
-        notify_msg += f"\nMedicação: {medication_note}"
+    if doc_note:
+        _note_label = "Medicação" if document_type == "receita" else "Observação"
+        notify_msg += f"\n{_note_label}: {doc_note}"
     if is_controlled:
         notify_msg += "\n\n⚠️ RECEITA FÍSICA — o paciente deverá retirar presencialmente na clínica."
     await _notify_clinic(notify_msg, subject=f"Solicitação de {doc_label} — {patient_name}")
@@ -3429,6 +3606,9 @@ async def nudge_doctor_document(
             patient_email=patient_email,
             state=state,
             config=config,
+            # Não havia pedido para consultar: a fala do paciente é o único
+            # contexto disponível, e laudo/atestado/declaração exigem observação.
+            observation=f"Paciente cobrou um documento sem pedido registrado: {patient_message.strip()}",
         )
         return (
             f"NUDGE_REGISTERED_NOW: não havia pedido de {document_type} registrado para "

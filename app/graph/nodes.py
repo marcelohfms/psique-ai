@@ -3895,6 +3895,21 @@ async def patient_agent_node(state: ConversationState, config: RunnableConfig) -
             for m in clean_messages[_last_h_idx + 1:]
         )
         _promised_type = None if _doc_ran else _detect_document_promise(str(response.content or ""))
+        # A Eva só voltou a citar um documento JÁ pedido ("o recibo será enviado
+        # para...") em resposta a um agradecimento? Não é pedido novo — não
+        # reinjeta. Caso Luiz Roberto (5581982273830, 04/12/2026): linha duplicada
+        # 42 minutos depois do pedido. Vale só para a promessa lida no texto da
+        # Eva; pedido de emissão vindo da mensagem do paciente segue registrando.
+        if _promised_type:
+            from app.graph.tools import has_recent_document_request, _DOC_PROMISE_DEDUP_HOURS
+            if await has_recent_document_request(
+                str(state.get("phone") or ""), _promised_type, _DOC_PROMISE_DEDUP_HOURS * 60
+            ):
+                _logger.warning(
+                    "GUARD_DOC_PROMISE: %s já pedido nas últimas %sh — não reinjeta. phone=%s",
+                    _promised_type, _DOC_PROMISE_DEDUP_HOURS, state.get("phone"),
+                )
+                _promised_type = None
         # Caminho de HANDOFF engole o pedido de emissão: quando a Eva roteia para
         # transfer_to_human (verbo "buscar", urgência, ou fora do horário — que é o
         # próprio retorno da tool) num turno em que o paciente pediu EMISSÃO de
@@ -3922,6 +3937,11 @@ async def patient_agent_node(state: ConversationState, config: RunnableConfig) -
             # medicação controlada, que faz substring na nota).
             if _promised_type == "receita" and _handoff_this_turn:
                 _forced_doc_args["medication_note"] = _patient_msg.strip()
+            # Mesmo motivo para a observação dos demais tipos: no handoff a Eva
+            # não volta para perguntar, então a própria fala do paciente vira a
+            # observação (laudo/atestado/declaração sem observação não registram).
+            elif _handoff_this_turn and _patient_msg.strip():
+                _forced_doc_args["observation"] = _patient_msg.strip()
             _forced_doc = {
                 "name": "request_document",
                 "args": _forced_doc_args,
@@ -3992,6 +4012,9 @@ async def patient_agent_node(state: ConversationState, config: RunnableConfig) -
                     # Para receita, a nota é a própria mensagem do paciente — captura
                     # a dose pedida e aciona a detecção de medicação controlada.
                     medication_note=_emission_msg if _emission_type == "receita" else "",
+                    # Demais tipos: a fala do paciente é a observação (para quem,
+                    # de quê, período) — registro silencioso não tem como perguntar.
+                    observation="" if _emission_type == "receita" else _emission_msg.strip(),
                 )
                 _logger.warning(
                     "GUARD_DOC_EMISSION_SILENT: registrou %s em silêncio (pedido na "
