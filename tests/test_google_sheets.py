@@ -276,3 +276,88 @@ async def test_update_payment_row_without_fields_does_nothing():
         await update_payment_row(3)
     assert _update_calls(service) == []
     set_link.assert_not_called()
+
+
+# ── Solicitações: observação da nota fiscal com dois e-mails ─────────────────
+# Incidente de 04/12/2026: a Eva disse que a nota iria para o e-mail da mãe da
+# paciente, com cópia para o e-mail do responsável
+# financeiro. Na planilha a coluna E-mail recebe só o do financeiro, então o
+# e-mail da mãe (o destino principal prometido) sumia do registro.
+
+async def _append_doc(**overrides):
+    from app.google_sheets import append_document_request
+    kwargs = {
+        "patient_name": "Marina Souza",
+        "patient_age": 7,
+        "phone": "5581999999999@s.whatsapp.net",
+        "patient_email": "mae@example.com",
+        "document_type": "nota_fiscal",
+        "doctor_name": "Dr. Júlio",
+        "patient_cpf": "11122233344",
+    }
+    kwargs.update(overrides)
+    with patch.dict(os.environ, {"GOOGLE_SHEETS_DOC_ID": "doc-123"}), \
+         patch("app.google_sheets._credentials", MagicMock()), \
+         patch("app.google_sheets.build", MagicMock()), \
+         patch("app.google_sheets._append_row", MagicMock()) as mock_row:
+        await append_document_request(**kwargs)
+    # _append_row(service, spreadsheet_id, row)
+    return mock_row.call_args[0][2]
+
+
+async def test_nf_observacao_registra_email_de_envio_e_copia():
+    row = await _append_doc(
+        financial_name="Sergio Souza", financial_cpf="99988877766",
+        financial_email="pai@example.com",
+    )
+    assert row[4] == "pai@example.com"  # coluna E-mail segue sendo a do financeiro
+    obs = row[6]
+    assert "Referente à consulta do paciente Marina Souza" in obs
+    assert "mae@example.com" in obs
+    assert "cópia para pai@example.com" in obs
+
+
+async def test_nf_observacao_sem_segundo_email_fica_como_antes():
+    # Financeiro sem e-mail próprio: a coluna E-mail já mostra o único e-mail.
+    row = await _append_doc(financial_name="Sergio Souza", financial_cpf="99988877766")
+    assert row[4] == "mae@example.com"
+    assert row[6] == "Referente à consulta do paciente Marina Souza"
+
+
+async def test_nf_observacao_mesmo_email_nao_repete():
+    row = await _append_doc(
+        financial_name="Sergio Souza", financial_cpf="99988877766",
+        financial_email="MAE@example.com",
+    )
+    assert row[6] == "Referente à consulta do paciente Marina Souza"
+
+
+async def test_nf_paciente_e_o_proprio_financeiro_com_outro_email():
+    # Mesmo nome, mas e-mail financeiro diferente: o e-mail do cadastro não pode sumir.
+    row = await _append_doc(
+        financial_name="Marina Souza", financial_email="financeiro@example.com",
+    )
+    assert "mae@example.com" in row[6]
+    assert "cópia para financeiro@example.com" in row[6]
+
+
+# ── Solicitações: CPF começado em zero ───────────────────────────────────────
+# A linha é gravada com USER_ENTERED, então um CPF só de dígitos virava número e
+# a planilha comia o zero da frente (11 dígitos viravam 10). O apóstrofo inicial
+# força texto e não aparece na célula.
+
+async def test_cpf_so_digitos_e_gravado_como_texto():
+    row = await _append_doc(financial_name="Sergio Souza", financial_cpf="01234567890")
+    assert row[8] == "'01234567890"
+
+
+async def test_cpf_do_paciente_tambem_e_gravado_como_texto():
+    row = await _append_doc(document_type="laudo", patient_cpf="09876543210")
+    assert row[8] == "'09876543210"
+
+
+async def test_cpf_formatado_ou_vazio_fica_como_esta():
+    row = await _append_doc(document_type="laudo", patient_cpf="012.345.678-90")
+    assert row[8] == "012.345.678-90"
+    row = await _append_doc(document_type="laudo", patient_cpf="")
+    assert row[8] == ""
