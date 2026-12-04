@@ -495,6 +495,13 @@ async def append_document_request(
         email_row = patient_email
         obs = medication_note
 
+    # A linha vai com USER_ENTERED: um CPF só de dígitos viraria número e a
+    # planilha comeria o zero da frente. O apóstrofo inicial força texto e não
+    # aparece na célula.
+    cpf_row = (cpf_row or "").strip()
+    if cpf_row.isdigit():
+        cpf_row = f"'{cpf_row}"
+
     row = [now, name_row, age_str, phone_clean, email_row, document_type, obs, doctor_name, cpf_row, ""]
 
     creds = _credentials()
