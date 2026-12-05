@@ -8849,3 +8849,51 @@ async def test_document_promise_guard_still_injects_without_recent_request():
         result, _ = await _run_agent_with_response(state, AIMessage(content=_THANKS_AI_TEXT))
     calls = _request_document_calls(result)
     assert len(calls) == 1 and calls[0]["args"]["document_type"] == "recibo"
+
+
+# ── Troca de médico vale na hora, mesmo com médico já na conversa ─────────────
+# Caso de 05/12/2026: a conversa estava com Dr. Júlio
+# (médico do marido). Ela corrigiu duas vezes para Dra. Bruna; a Eva chamou
+# update_preferred_doctor e respondeu "ajustei", mas o estado seguiu "julio"
+# porque a cópia para o estado só rodava com o campo vazio. A busca de horários
+# e o agendamento leem o estado, então a consulta saiu com o médico errado.
+
+def _doctor_switch_response(doctor: str) -> AIMessage:
+    return AIMessage(content="", tool_calls=[
+        {"name": "update_preferred_doctor", "args": {"doctor": doctor}, "id": "call_doc_1"},
+    ])
+
+
+async def test_update_preferred_doctor_overrides_doctor_already_in_state():
+    state = _make_patient_agent_state(
+        preferred_doctor="julio",
+        messages=[HumanMessage(content="Não, meu agendamento é com dra Bruna")],
+    )
+    result, _ = await _run_agent_with_response(state, _doctor_switch_response("bruna"))
+    assert result.get("preferred_doctor") == "bruna"
+
+
+async def test_update_preferred_doctor_normalizes_accent():
+    state = _make_patient_agent_state(
+        preferred_doctor="bruna",
+        messages=[HumanMessage(content="Na verdade é com o Dr. Júlio")],
+    )
+    result, _ = await _run_agent_with_response(state, _doctor_switch_response("júlio"))
+    assert result.get("preferred_doctor") == "julio"
+
+
+async def test_old_doctor_switch_in_history_does_not_override_current_doctor():
+    # Uma troca antiga no histórico não pode desfazer o médico atual do estado
+    # (ex.: paciente ativo mudou depois). Só a troca desta resposta conta.
+    state = _make_patient_agent_state(
+        preferred_doctor="julio",
+        messages=[
+            HumanMessage(content="é dra Bruna"),
+            _doctor_switch_response("bruna"),
+            _ToolMessage(content="Médico atualizado para Dra. Bruna!", tool_call_id="call_doc_1"),
+            AIMessage(content="Ajustei."),
+            HumanMessage(content="obrigada"),
+        ],
+    )
+    result, _ = await _run_agent_with_response(state, AIMessage(content="Por nada! 😊"))
+    assert "preferred_doctor" not in result
