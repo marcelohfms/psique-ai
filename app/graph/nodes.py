@@ -2791,6 +2791,12 @@ def _duration_rule_for(
     return ADULT_RULE
 
 
+def _normalize_doctor_key(value) -> str | None:
+    """'Júlio'/'julio'/'bruna' → chave do médico; None se não reconhecer."""
+    key = str(value or "").strip().lower().replace("ú", "u").replace("ü", "u")
+    return key if key in DOCTOR_IDS else None
+
+
 async def patient_agent_node(state: ConversationState, config: RunnableConfig) -> dict:
     """
     Single LLM call per turn. If the LLM returns tool calls, the graph routes
@@ -4443,21 +4449,29 @@ async def patient_agent_node(state: ConversationState, config: RunnableConfig) -
             # LLM replied with something other than a new summary — clear stale pending
             update["pending_appointment"] = None
 
-    # If preferred_doctor is missing from state, check whether update_preferred_doctor
-    # was just called (state may not reflect it yet because ToolNode only updates messages).
-    if not state.get("preferred_doctor"):
-        all_msgs = list(state["messages"]) + [response]
-        for msg in reversed(all_msgs):
-            tool_calls = getattr(msg, "tool_calls", None) or []
-            for tc in tool_calls:
+    # Troca de médico pedida NESTA resposta vale na hora, mesmo com médico já no
+    # estado. O ToolNode só atualiza mensagens, e as tools de busca e agendamento
+    # leem state["preferred_doctor"]: sem isso a Eva diz "ajustei para Dra. Bruna"
+    # e segue ofertando e gravando com o médico antigo (caso de 05/12/2026).
+    for tc in (getattr(response, "tool_calls", None) or []):
+        if tc.get("name") == "update_preferred_doctor":
+            _switched = _normalize_doctor_key((tc.get("args") or {}).get("doctor"))
+            if _switched:
+                update["preferred_doctor"] = _switched
+
+    # Estado ainda sem médico: recupera a última troca do histórico (a tool já
+    # gravou no banco; aqui só espelha no estado). Nunca sobrepõe um médico que
+    # já está no estado, pois uma troca antiga pode ser de outro paciente.
+    if not state.get("preferred_doctor") and "preferred_doctor" not in update:
+        for msg in reversed(list(state["messages"])):
+            for tc in (getattr(msg, "tool_calls", None) or []):
                 if tc.get("name") == "update_preferred_doctor":
-                    doctor_val = (tc.get("args") or {}).get("doctor")
-                    if doctor_val:
-                        update["preferred_doctor"] = doctor_val
+                    _past = _normalize_doctor_key((tc.get("args") or {}).get("doctor"))
+                    if _past:
+                        update["preferred_doctor"] = _past
                         if state.get("user_db_id"):
-                            from app.database import DOCTOR_IDS as _DIDS
                             try:
-                                await upsert_user(state["phone"], {"doctor_id": _DIDS.get(doctor_val)}, user_id=state.get("user_db_id"))
+                                await upsert_user(state["phone"], {"doctor_id": DOCTOR_IDS.get(_past)}, user_id=state.get("user_db_id"))
                             except Exception:
                                 _logger.exception("Failed to persist preferred_doctor after update_preferred_doctor tool call")
                         break
