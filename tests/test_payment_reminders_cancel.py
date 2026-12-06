@@ -128,6 +128,8 @@ async def test_cancel_blocked_when_receipt_found_in_conversation():
                new_callable=AsyncMock,
                return_value=[{"phone": "5581987415206", "name": "Raphaelle"}]), \
          patch("scripts.send_payment_reminders.send_whatsapp", new_callable=AsyncMock) as mock_wpp, \
+         patch("scripts.send_payment_reminders._window_open", new_callable=AsyncMock, return_value=False), \
+         patch("scripts.send_payment_reminders._send_template", new_callable=AsyncMock), \
          patch("scripts.send_payment_reminders.cancel_calendar_event", new_callable=AsyncMock) as mock_cal, \
          patch("app.database.log_event", new_callable=AsyncMock) as mock_log_event, \
          patch("app.email_sender.send_clinic_notification_email", new_callable=AsyncMock) as mock_email:
@@ -155,12 +157,17 @@ async def test_cancel_blocked_when_receipt_lookup_fails():
                new_callable=AsyncMock,
                return_value=[{"phone": "5581987415206", "name": "Raphaelle"}]), \
          patch("scripts.send_payment_reminders.send_whatsapp", new_callable=AsyncMock) as mock_wpp, \
+         patch("scripts.send_payment_reminders._window_open", new_callable=AsyncMock, return_value=False), \
+         patch("scripts.send_payment_reminders._send_template", new_callable=AsyncMock) as mock_tpl, \
          patch("scripts.send_payment_reminders.cancel_calendar_event", new_callable=AsyncMock) as mock_cal, \
          patch("app.database.log_event", new_callable=AsyncMock), \
          patch("app.email_sender.send_clinic_notification_email", new_callable=AsyncMock):
         await spr._cancel_unpaid_appointment(client, appt, None, now)
 
+    # _send_template fala com o Chatwoot de verdade: sem este mock, se a guarda
+    # falhar, o teste manda mensagem real ao telefone da fixture.
     mock_wpp.assert_not_awaited()
+    mock_tpl.assert_not_awaited()
     mock_cal.assert_not_awaited()
     table.update.assert_not_called()
 
@@ -234,12 +241,17 @@ async def test_cancel_blocked_when_unreadable_event_exists():
                new_callable=AsyncMock,
                return_value=[{"phone": "5587996373892", "name": "Fernanda"}]), \
          patch("scripts.send_payment_reminders.send_whatsapp", new_callable=AsyncMock) as mock_wpp, \
+         patch("scripts.send_payment_reminders._window_open", new_callable=AsyncMock, return_value=False), \
+         patch("scripts.send_payment_reminders._send_template", new_callable=AsyncMock) as mock_tpl, \
          patch("scripts.send_payment_reminders.cancel_calendar_event", new_callable=AsyncMock) as mock_cal, \
          patch("app.database.log_event", new_callable=AsyncMock), \
          patch("app.email_sender.send_clinic_notification_email", new_callable=AsyncMock):
         await spr._cancel_unpaid_appointment(client, appt, None, now)
 
+    # _send_template fala com o Chatwoot de verdade: sem este mock, se a guarda
+    # falhar, o teste manda mensagem real ao telefone da fixture.
     mock_wpp.assert_not_awaited()
+    mock_tpl.assert_not_awaited()
     mock_cal.assert_not_awaited()
     table.update.assert_not_called()
 
@@ -1034,12 +1046,14 @@ class _SmartEventsTable:
     devolve as mesmas linhas para qualquer consulta; aqui a busca de comprovante
     registrado e a de ilegível batem na mesma tabela e precisam divergir."""
 
-    def __init__(self, registered=None, unreadable=None):
+    def __init__(self, registered=None, unreadable=None, dropped=None):
         self._rows = {
             "payment_receipt_registered": registered or [],
             "payment_receipt_unreadable": unreadable or [],
+            "receipt_drop_alerted": dropped or [],
         }
         self._etype = None
+        self._kind = None
 
     def _self(self, *a, **k):
         return self
@@ -1049,15 +1063,24 @@ class _SmartEventsTable:
     def eq(self, col, val):
         if col == "event_type":
             self._etype = val
+            self._kind = None
+        return self
+
+    def contains(self, col, val):
+        if col == "metadata" and isinstance(val, dict):
+            self._kind = val.get("kind")
         return self
 
     async def execute(self):
-        return MagicMock(data=self._rows.get(self._etype, []))
+        rows = self._rows.get(self._etype, [])
+        if self._kind is not None:
+            rows = [r for r in rows if (r.get("metadata") or {}).get("kind") == self._kind]
+        return MagicMock(data=rows)
 
 
-def _client_with_events(receipt_rows, registered=None, unreadable=None):
+def _client_with_events(receipt_rows, registered=None, unreadable=None, dropped=None):
     messages = _table(receipt_rows or [])
-    events = _SmartEventsTable(registered=registered, unreadable=unreadable)
+    events = _SmartEventsTable(registered=registered, unreadable=unreadable, dropped=dropped)
     tables = {"messages": messages, "events": events}
     client = MagicMock()
     client.from_.side_effect = lambda name: tables.get(name, messages)
@@ -1124,3 +1147,77 @@ async def test_receipt_lookup_picks_unregistered_receipt_past_a_registered_one()
         client, ["5581990000000@s.whatsapp.net"], "2026-11-26T20:45:00+00:00")
     assert found is not None
     assert found["created_at"] == "2026-11-26T21:00:00+00:00"
+
+
+# ── Comprovante que caiu na ingestão (receipt_drop_alerted) ─────────────────────
+# Caso real de 06/12/2026: a imagem do Pix chegou
+# sem legenda numa conversa com a Eva pausada, não foi lida, a rede de reconciliação
+# gravou receipt_drop_alerted (kind=payment) às 08:23 e avisou a clínica — e o cron
+# cancelou a consulta às 10:30 mesmo assim, porque só olhava messages e o evento de
+# ilegível. O alerta de comprovante perdido precisa segurar o cancelamento igual.
+
+_DROP_PAYMENT = {"phone": "5581990001234", "created_at": "2026-12-06T11:23:18+00:00",
+                 "metadata": {"kind": "payment", "attachment_id": 2523, "conversation_id": 218}}
+
+
+@pytest.mark.asyncio
+async def test_receipt_lookup_blocks_on_dropped_payment_alert():
+    client = _client_with_events(receipt_rows=[], dropped=[_DROP_PAYMENT])
+    found = await spr.find_receipt_in_conversation(
+        client, ["5581990001234@s.whatsapp.net"], "2026-11-27T20:14:49+00:00",
+    )
+    assert found is not None
+    assert found["created_at"] == "2026-12-06T11:23:18+00:00"
+    assert found.get("lookup_failed") is not True
+
+
+@pytest.mark.asyncio
+async def test_receipt_lookup_ignores_dropped_document_alert():
+    """Anexo perdido que era documento (laudo, receita, exame) não é comprovante de
+    pagamento: não pode segurar a cobrança."""
+    doc = {**_DROP_PAYMENT, "metadata": {"kind": "document", "attachment_id": 9}}
+    client = _client_with_events(receipt_rows=[], dropped=[doc])
+    found = await spr.find_receipt_in_conversation(
+        client, ["5581990001234@s.whatsapp.net"], "2026-11-27T20:14:49+00:00",
+    )
+    assert found is None
+
+
+@pytest.mark.asyncio
+async def test_receipt_lookup_ignores_dropped_alert_already_handled():
+    """Depois do alerta, a clínica lançou um pagamento para este contato (outra
+    consulta, por exemplo). O alerta já foi tratado e não deve travar a taxa para sempre."""
+    later_registration = {"phone": "5581990001234", "created_at": "2026-12-06T12:00:00+00:00",
+                          "metadata": {"drive_link": "https://drive.google.com/file/d/1X/view"}}
+    client = _client_with_events(receipt_rows=[], dropped=[_DROP_PAYMENT],
+                                 registered=[later_registration])
+    found = await spr.find_receipt_in_conversation(
+        client, ["5581990001234@s.whatsapp.net"], "2026-11-27T20:14:49+00:00",
+    )
+    assert found is None
+
+
+@pytest.mark.asyncio
+async def test_cancel_blocked_when_dropped_payment_alert_exists():
+    client = _client_with_events(receipt_rows=[], dropped=[_DROP_PAYMENT])
+    table = client.from_("appointments")
+    now = datetime(2026, 12, 6, 10, 30, tzinfo=TZ)
+    appt = _appt(created_at="2026-11-27T20:14:49+00:00")
+
+    with patch("scripts.send_payment_reminders.get_financial_contacts",
+               new_callable=AsyncMock,
+               return_value=[{"phone": "5581990001234", "name": "Responsável"}]), \
+         patch("scripts.send_payment_reminders.send_whatsapp", new_callable=AsyncMock) as mock_wpp, \
+         patch("scripts.send_payment_reminders._window_open", new_callable=AsyncMock, return_value=False), \
+         patch("scripts.send_payment_reminders._send_template", new_callable=AsyncMock) as mock_tpl, \
+         patch("scripts.send_payment_reminders.cancel_calendar_event", new_callable=AsyncMock) as mock_cal, \
+         patch("app.database.log_event", new_callable=AsyncMock), \
+         patch("app.email_sender.send_clinic_notification_email", new_callable=AsyncMock):
+        await spr._cancel_unpaid_appointment(client, appt, None, now)
+
+    # _send_template fala com o Chatwoot de verdade: sem este mock, se a guarda
+    # falhar, o teste manda mensagem real ao telefone da fixture.
+    mock_wpp.assert_not_awaited()
+    mock_tpl.assert_not_awaited()
+    mock_cal.assert_not_awaited()
+    table.update.assert_not_called()
