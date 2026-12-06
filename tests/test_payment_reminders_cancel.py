@@ -128,6 +128,8 @@ async def test_cancel_blocked_when_receipt_found_in_conversation():
                new_callable=AsyncMock,
                return_value=[{"phone": "5581987415206", "name": "Raphaelle"}]), \
          patch("scripts.send_payment_reminders.send_whatsapp", new_callable=AsyncMock) as mock_wpp, \
+         patch("scripts.send_payment_reminders._window_open", new_callable=AsyncMock, return_value=False), \
+         patch("scripts.send_payment_reminders._send_template", new_callable=AsyncMock), \
          patch("scripts.send_payment_reminders.cancel_calendar_event", new_callable=AsyncMock) as mock_cal, \
          patch("app.database.log_event", new_callable=AsyncMock) as mock_log_event, \
          patch("app.email_sender.send_clinic_notification_email", new_callable=AsyncMock) as mock_email:
@@ -155,12 +157,17 @@ async def test_cancel_blocked_when_receipt_lookup_fails():
                new_callable=AsyncMock,
                return_value=[{"phone": "5581987415206", "name": "Raphaelle"}]), \
          patch("scripts.send_payment_reminders.send_whatsapp", new_callable=AsyncMock) as mock_wpp, \
+         patch("scripts.send_payment_reminders._window_open", new_callable=AsyncMock, return_value=False), \
+         patch("scripts.send_payment_reminders._send_template", new_callable=AsyncMock) as mock_tpl, \
          patch("scripts.send_payment_reminders.cancel_calendar_event", new_callable=AsyncMock) as mock_cal, \
          patch("app.database.log_event", new_callable=AsyncMock), \
          patch("app.email_sender.send_clinic_notification_email", new_callable=AsyncMock):
         await spr._cancel_unpaid_appointment(client, appt, None, now)
 
+    # _send_template fala com o Chatwoot de verdade: sem este mock, se a guarda
+    # falhar, o teste manda mensagem real ao telefone da fixture.
     mock_wpp.assert_not_awaited()
+    mock_tpl.assert_not_awaited()
     mock_cal.assert_not_awaited()
     table.update.assert_not_called()
 
@@ -234,12 +241,17 @@ async def test_cancel_blocked_when_unreadable_event_exists():
                new_callable=AsyncMock,
                return_value=[{"phone": "5587996373892", "name": "Fernanda"}]), \
          patch("scripts.send_payment_reminders.send_whatsapp", new_callable=AsyncMock) as mock_wpp, \
+         patch("scripts.send_payment_reminders._window_open", new_callable=AsyncMock, return_value=False), \
+         patch("scripts.send_payment_reminders._send_template", new_callable=AsyncMock) as mock_tpl, \
          patch("scripts.send_payment_reminders.cancel_calendar_event", new_callable=AsyncMock) as mock_cal, \
          patch("app.database.log_event", new_callable=AsyncMock), \
          patch("app.email_sender.send_clinic_notification_email", new_callable=AsyncMock):
         await spr._cancel_unpaid_appointment(client, appt, None, now)
 
+    # _send_template fala com o Chatwoot de verdade: sem este mock, se a guarda
+    # falhar, o teste manda mensagem real ao telefone da fixture.
     mock_wpp.assert_not_awaited()
+    mock_tpl.assert_not_awaited()
     mock_cal.assert_not_awaited()
     table.update.assert_not_called()
 
@@ -1196,11 +1208,16 @@ async def test_cancel_blocked_when_dropped_payment_alert_exists():
                new_callable=AsyncMock,
                return_value=[{"phone": "5581990001234", "name": "Responsável"}]), \
          patch("scripts.send_payment_reminders.send_whatsapp", new_callable=AsyncMock) as mock_wpp, \
+         patch("scripts.send_payment_reminders._window_open", new_callable=AsyncMock, return_value=False), \
+         patch("scripts.send_payment_reminders._send_template", new_callable=AsyncMock) as mock_tpl, \
          patch("scripts.send_payment_reminders.cancel_calendar_event", new_callable=AsyncMock) as mock_cal, \
          patch("app.database.log_event", new_callable=AsyncMock), \
          patch("app.email_sender.send_clinic_notification_email", new_callable=AsyncMock):
         await spr._cancel_unpaid_appointment(client, appt, None, now)
 
+    # _send_template fala com o Chatwoot de verdade: sem este mock, se a guarda
+    # falhar, o teste manda mensagem real ao telefone da fixture.
     mock_wpp.assert_not_awaited()
+    mock_tpl.assert_not_awaited()
     mock_cal.assert_not_awaited()
     table.update.assert_not_called()
