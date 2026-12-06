@@ -393,7 +393,66 @@ async def find_receipt_in_conversation(client, phones: list[str], since_iso: str
                 "content": "[comprovante recebido — valor ilegível, aguardando baixa manual]",
                 "created_at": row.get("created_at", ""),
             }
+
+        dropped = await _dropped_payment_alert(client, all_variants, since_iso)
+        if dropped:
+            return dropped
     return None
+
+
+async def _dropped_payment_alert(client, all_variants: list[str], since_iso: str) -> dict | None:
+    """Terceiro sinal: a rede de reconciliação (app/receipt_reconciliation.py) achou no
+    Chatwoot um comprovante que nunca entrou no nosso banco, avisou a clínica e gravou
+    `receipt_drop_alerted` com kind=payment. Sem esta checagem o cron cancelava a
+    consulta de quem já pagou (caso de 06/12/2026:
+    Pix às 08:03, alerta às 08:23, cancelamento às 10:30).
+
+    Alerta de documento (kind=document) não conta. Alerta seguido de um pagamento
+    registrado para o mesmo contato já foi tratado pela clínica e também não conta,
+    senão um comprovante lançado em outra consulta travaria esta taxa para sempre.
+    Erro na consulta bloqueia, como nos outros sinais: dúvida nunca vira cancelamento.
+    """
+    try:
+        ev = await (
+            client.from_("events")
+            .select("phone, created_at")
+            .in_("phone", all_variants)
+            .eq("event_type", "receipt_drop_alerted")
+            .contains("metadata", {"kind": "payment"})
+            .gte("created_at", since_iso)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+    except Exception as e:
+        print(f"  [payment_cancel] Dropped-receipt lookup FAILED for {all_variants}: {e}")
+        return {"phone": all_variants[0], "content": "", "created_at": "", "lookup_failed": True}
+    if not ev.data:
+        return None
+    alert = ev.data[0]
+    alert_at = alert.get("created_at") or ""
+
+    try:
+        reg = await (
+            client.from_("events")
+            .select("created_at")
+            .in_("phone", all_variants)
+            .eq("event_type", "payment_receipt_registered")
+            .gte("created_at", alert_at or since_iso)
+            .limit(1)
+            .execute()
+        )
+        handled = bool(reg.data)
+    except Exception as e:
+        print(f"  [payment_cancel] Registered-after-drop lookup FAILED for {all_variants}: {e}")
+        handled = False
+    if handled:
+        return None
+    return {
+        "phone": alert.get("phone", all_variants[0]),
+        "content": "[comprovante recebido no Chatwoot mas não lido pela Eva — aguardando baixa manual]",
+        "created_at": alert_at,
+    }
 
 
 async def _block_cancel_receipt_found(client, appt: dict, receipt: dict,
